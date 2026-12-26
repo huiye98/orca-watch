@@ -1,0 +1,480 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		FB5905607232BC42CF849485 /* OrcaCompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D8FED2000E283AFD5D6E454 /* OrcaCompanionApp.swift */; };
+		CE5B06D6D7D85583451AFFED /* CompanionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD4C8044C2D8A5A963D28549 /* CompanionCoordinator.swift */; };
+		558C89AE09F0A96D82F1E761 /* KeychainHostStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1FB627F8919C5A3625BF51 /* KeychainHostStore.swift */; };
+		F8FF689D466B1F239EE02786 /* CompanionRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CECE765C2995293703E20C7 /* CompanionRootView.swift */; };
+		A7A2304239296E3DFAD13C41 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAEC6D0D5A4C97414DE60C8A /* QRScannerView.swift */; };
+		8282D9569B3B3E4AA2B8B982 /* OrcaWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B5197F5A0C730F1A6E6DAA /* OrcaWatchApp.swift */; };
+		C285D83D011BFB8AF92E46A2 /* WatchSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C0B69763AD114EE20E6C69 /* WatchSessionStore.swift */; };
+		1C58B7BFF8602183E16E3EAB /* AgentDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8712DE2196AEA3CAEFA545 /* AgentDetailView.swift */; };
+		ADAAA4BD6077A7961EED9D6A /* AgentListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B4C0B3BE213C9344C23A06 /* AgentListView.swift */; };
+		F266CF94024F05938CF70FCD /* BotDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963A11B5FA48D8B32C735A29 /* BotDetailView.swift */; };
+		7B7B68DE31DDAA97B5E60090 /* BotsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 646C2C23DAB68C71466F5C09 /* BotsListView.swift */; };
+		9E15FD6D5D8E1F21570342B0 /* PromptApprovalCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BA2F866B7FE69952FF8F79 /* PromptApprovalCard.swift */; };
+		BB8EEBE3B02E20E2FCA4E972 /* QuickReplySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08752345C61C40703A114F63 /* QuickReplySheet.swift */; };
+		2A7268B76702F5E202EF2BB5 /* UsageDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD63FDFEBAEBAE938ECEF7F2 /* UsageDashboardView.swift */; };
+		24312BC849A30111A6E9F1E3 /* WatchFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9E731BEC5DC319DFD5FE26 /* WatchFormatting.swift */; };
+		4673188408F642977B9FD120 /* WatchRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F1B25CFC2B337A34FA9C06 /* WatchRootView.swift */; };
+		D3206987F97F6905697C039A /* WorkspaceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98E570EB8172F057A240624C /* WorkspaceDetailView.swift */; };
+		2473F676FE5D504B6597455E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 74F053505CE95DC4AC2CE181 /* Assets.xcassets */; };
+		29505EDFE7604A72FF8E5348 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 745B843A1E86EAA09B9B96D3 /* Assets.xcassets */; };
+		6BF7B69934E745CA6BB1A278 /* OrcaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 05B6338DB11CC80A265FD0EA /* OrcaCore */; };
+		2F760A0622C0F23B7A44530B /* OrcaCore in Frameworks */ = {isa = PBXBuildFile; productRef = C06291C3A14739EDC6BDF789 /* OrcaCore */; };
+		275095EA29699F7CAD2F50BE /* OrcaWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = E1706C34998C1579A96734F6 /* OrcaWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		DE15DFD2346C210CFF791E3F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 56A658A5E5FF4A7F3D6B1602 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CF8C9C503F140F8AEABA283C;
+			remoteInfo = OrcaWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		62E72DDC50A28A80B3F5F1B2 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				275095EA29699F7CAD2F50BE /* OrcaWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		5D8FED2000E283AFD5D6E454 /* OrcaCompanionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OrcaCompanionApp.swift"; path = "OrcaCompanion/OrcaCompanionApp.swift"; sourceTree = SOURCE_ROOT; };
+		DD4C8044C2D8A5A963D28549 /* CompanionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CompanionCoordinator.swift"; path = "OrcaCompanion/Services/CompanionCoordinator.swift"; sourceTree = SOURCE_ROOT; };
+		1A1FB627F8919C5A3625BF51 /* KeychainHostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainHostStore.swift"; path = "OrcaCompanion/Storage/KeychainHostStore.swift"; sourceTree = SOURCE_ROOT; };
+		3CECE765C2995293703E20C7 /* CompanionRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CompanionRootView.swift"; path = "OrcaCompanion/Views/CompanionRootView.swift"; sourceTree = SOURCE_ROOT; };
+		EAEC6D0D5A4C97414DE60C8A /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QRScannerView.swift"; path = "OrcaCompanion/Views/QRScannerView.swift"; sourceTree = SOURCE_ROOT; };
+		A0B5197F5A0C730F1A6E6DAA /* OrcaWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OrcaWatchApp.swift"; path = "OrcaWatch/OrcaWatchApp.swift"; sourceTree = SOURCE_ROOT; };
+		B8C0B69763AD114EE20E6C69 /* WatchSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchSessionStore.swift"; path = "OrcaWatch/Services/WatchSessionStore.swift"; sourceTree = SOURCE_ROOT; };
+		2A8712DE2196AEA3CAEFA545 /* AgentDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AgentDetailView.swift"; path = "OrcaWatch/Views/AgentDetailView.swift"; sourceTree = SOURCE_ROOT; };
+		F4B4C0B3BE213C9344C23A06 /* AgentListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AgentListView.swift"; path = "OrcaWatch/Views/AgentListView.swift"; sourceTree = SOURCE_ROOT; };
+		963A11B5FA48D8B32C735A29 /* BotDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BotDetailView.swift"; path = "OrcaWatch/Views/BotDetailView.swift"; sourceTree = SOURCE_ROOT; };
+		646C2C23DAB68C71466F5C09 /* BotsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BotsListView.swift"; path = "OrcaWatch/Views/BotsListView.swift"; sourceTree = SOURCE_ROOT; };
+		44BA2F866B7FE69952FF8F79 /* PromptApprovalCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PromptApprovalCard.swift"; path = "OrcaWatch/Views/PromptApprovalCard.swift"; sourceTree = SOURCE_ROOT; };
+		08752345C61C40703A114F63 /* QuickReplySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QuickReplySheet.swift"; path = "OrcaWatch/Views/QuickReplySheet.swift"; sourceTree = SOURCE_ROOT; };
+		CD63FDFEBAEBAE938ECEF7F2 /* UsageDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UsageDashboardView.swift"; path = "OrcaWatch/Views/UsageDashboardView.swift"; sourceTree = SOURCE_ROOT; };
+		FD9E731BEC5DC319DFD5FE26 /* WatchFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchFormatting.swift"; path = "OrcaWatch/Views/WatchFormatting.swift"; sourceTree = SOURCE_ROOT; };
+		65F1B25CFC2B337A34FA9C06 /* WatchRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchRootView.swift"; path = "OrcaWatch/Views/WatchRootView.swift"; sourceTree = SOURCE_ROOT; };
+		98E570EB8172F057A240624C /* WorkspaceDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WorkspaceDetailView.swift"; path = "OrcaWatch/Views/WorkspaceDetailView.swift"; sourceTree = SOURCE_ROOT; };
+		64BD2A685A49DE8561381F7E /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = SOURCE_ROOT; };
+		ACDACF2666446FC12D93F331 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = OrcaCompanion/Info.plist; sourceTree = SOURCE_ROOT; };
+		74F053505CE95DC4AC2CE181 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = OrcaCompanion/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		A131990C3B5C7EEA00465B80 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = OrcaWatch/Info.plist; sourceTree = SOURCE_ROOT; };
+		745B843A1E86EAA09B9B96D3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = OrcaWatch/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		8BB45D81AFB4F404C3D9869F /* OrcaCompanion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrcaCompanion.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E1706C34998C1579A96734F6 /* OrcaWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrcaWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8388E607FC1D8F426F2F4573 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6BF7B69934E745CA6BB1A278 /* OrcaCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DB04C368F7AD52BE9AE23FAE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2F760A0622C0F23B7A44530B /* OrcaCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		ADCF10F76EBF2A74473E9DC4 = {
+			isa = PBXGroup;
+			children = (
+				64BD2A685A49DE8561381F7E /* Config.xcconfig */,
+				0D04BF629554999B52B0A72E /* OrcaCompanion */,
+				37CB591E2D2CCF960E543032 /* OrcaWatch */,
+				5151B46607EBC8890D8DFCC2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5151B46607EBC8890D8DFCC2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8BB45D81AFB4F404C3D9869F /* OrcaCompanion.app */,
+				E1706C34998C1579A96734F6 /* OrcaWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0D04BF629554999B52B0A72E /* OrcaCompanion */ = {
+			isa = PBXGroup;
+			children = (
+				ACDACF2666446FC12D93F331,
+				74F053505CE95DC4AC2CE181,
+				5D8FED2000E283AFD5D6E454,
+				DD4C8044C2D8A5A963D28549,
+				1A1FB627F8919C5A3625BF51,
+				3CECE765C2995293703E20C7,
+				EAEC6D0D5A4C97414DE60C8A,
+			);
+			name = OrcaCompanion;
+			sourceTree = "<group>";
+		};
+		37CB591E2D2CCF960E543032 /* OrcaWatch */ = {
+			isa = PBXGroup;
+			children = (
+				A131990C3B5C7EEA00465B80,
+				745B843A1E86EAA09B9B96D3,
+				A0B5197F5A0C730F1A6E6DAA,
+				B8C0B69763AD114EE20E6C69,
+				2A8712DE2196AEA3CAEFA545,
+				F4B4C0B3BE213C9344C23A06,
+				963A11B5FA48D8B32C735A29,
+				646C2C23DAB68C71466F5C09,
+				44BA2F866B7FE69952FF8F79,
+				08752345C61C40703A114F63,
+				CD63FDFEBAEBAE938ECEF7F2,
+				FD9E731BEC5DC319DFD5FE26,
+				65F1B25CFC2B337A34FA9C06,
+				98E570EB8172F057A240624C,
+			);
+			name = OrcaWatch;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3BAFE9889A641C9872717FAF /* OrcaCompanion */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1DF7C7E18FE198C3488C4BD9 /* Build configuration list for PBXNativeTarget "OrcaCompanion" */;
+			buildPhases = (
+				7BF34CDB417CC94CD47085C7 /* Sources */,
+				8388E607FC1D8F426F2F4573 /* Frameworks */,
+				C1FB767697BD0FF942251B66 /* Resources */,
+				62E72DDC50A28A80B3F5F1B2 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0363BDD10B26412F14AF000B /* PBXTargetDependency */,
+			);
+			name = OrcaCompanion;
+			packageProductDependencies = (
+				05B6338DB11CC80A265FD0EA /* OrcaCore */,
+			);
+			productName = OrcaCompanion;
+			productReference = 8BB45D81AFB4F404C3D9869F /* OrcaCompanion.app */;
+			productType = "com.apple.product-type.application";
+		};
+		CF8C9C503F140F8AEABA283C /* OrcaWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2F0D5BD118B3A74DC445A16E /* Build configuration list for PBXNativeTarget "OrcaWatch" */;
+			buildPhases = (
+				EDE91CC2160CECA101F1F3E8 /* Sources */,
+				DB04C368F7AD52BE9AE23FAE /* Frameworks */,
+				DA26AA52E251D7CA8DB725F3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OrcaWatch;
+			packageProductDependencies = (
+				C06291C3A14739EDC6BDF789 /* OrcaCore */,
+			);
+			productName = OrcaWatch;
+			productReference = E1706C34998C1579A96734F6 /* OrcaWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		56A658A5E5FF4A7F3D6B1602 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "OrcaWatch" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+				Base,
+			);
+			mainGroup = ADCF10F76EBF2A74473E9DC4;
+			packageReferences = (
+				B15D50B0710071AD880F7AF3 /* XCLocalSwiftPackageReference "../Packages/OrcaCore" */,
+			);
+			productRefGroup = 5151B46607EBC8890D8DFCC2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3BAFE9889A641C9872717FAF /* OrcaCompanion */,
+				CF8C9C503F140F8AEABA283C /* OrcaWatch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C1FB767697BD0FF942251B66 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2473F676FE5D504B6597455E /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DA26AA52E251D7CA8DB725F3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				29505EDFE7604A72FF8E5348 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7BF34CDB417CC94CD47085C7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB5905607232BC42CF849485 /* OrcaCompanionApp.swift in Sources */,
+				CE5B06D6D7D85583451AFFED /* CompanionCoordinator.swift in Sources */,
+				558C89AE09F0A96D82F1E761 /* KeychainHostStore.swift in Sources */,
+				F8FF689D466B1F239EE02786 /* CompanionRootView.swift in Sources */,
+				A7A2304239296E3DFAD13C41 /* QRScannerView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EDE91CC2160CECA101F1F3E8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8282D9569B3B3E4AA2B8B982 /* OrcaWatchApp.swift in Sources */,
+				C285D83D011BFB8AF92E46A2 /* WatchSessionStore.swift in Sources */,
+				1C58B7BFF8602183E16E3EAB /* AgentDetailView.swift in Sources */,
+				ADAAA4BD6077A7961EED9D6A /* AgentListView.swift in Sources */,
+				F266CF94024F05938CF70FCD /* BotDetailView.swift in Sources */,
+				7B7B68DE31DDAA97B5E60090 /* BotsListView.swift in Sources */,
+				9E15FD6D5D8E1F21570342B0 /* PromptApprovalCard.swift in Sources */,
+				BB8EEBE3B02E20E2FCA4E972 /* QuickReplySheet.swift in Sources */,
+				2A7268B76702F5E202EF2BB5 /* UsageDashboardView.swift in Sources */,
+				24312BC849A30111A6E9F1E3 /* WatchFormatting.swift in Sources */,
+				4673188408F642977B9FD120 /* WatchRootView.swift in Sources */,
+				D3206987F97F6905697C039A /* WorkspaceDetailView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0363BDD10B26412F14AF000B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CF8C9C503F140F8AEABA283C /* OrcaWatch */;
+			targetProxy = DE15DFD2346C210CFF791E3F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		855D4B0C75ECD556474FD8F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 64BD2A685A49DE8561381F7E /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		4E74312DBBD620AE1CB5D771 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 64BD2A685A49DE8561381F7E /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		EDC374D6F043FABAE691C8FF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OrcaCompanion/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		0EE758F935113EF3470CF7DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OrcaCompanion/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		855C0CC6CCC2C59A2DE86FB1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMPANION_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OrcaWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion.watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		0EDFD2F4AC1DDDA70F4CF0EC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMPANION_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OrcaWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ORCA_BUNDLE_PREFIX).companion.watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "OrcaWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				855D4B0C75ECD556474FD8F5 /* Debug */,
+				4E74312DBBD620AE1CB5D771 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1DF7C7E18FE198C3488C4BD9 /* Build configuration list for PBXNativeTarget "OrcaCompanion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EDC374D6F043FABAE691C8FF /* Debug */,
+				0EE758F935113EF3470CF7DD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2F0D5BD118B3A74DC445A16E /* Build configuration list for PBXNativeTarget "OrcaWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				855C0CC6CCC2C59A2DE86FB1 /* Debug */,
+				0EDFD2F4AC1DDDA70F4CF0EC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B15D50B0710071AD880F7AF3 /* XCLocalSwiftPackageReference "../Packages/OrcaCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/OrcaCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		05B6338DB11CC80A265FD0EA /* OrcaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B15D50B0710071AD880F7AF3 /* XCLocalSwiftPackageReference "../Packages/OrcaCore" */;
+			productName = OrcaCore;
+		};
+		C06291C3A14739EDC6BDF789 /* OrcaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B15D50B0710071AD880F7AF3 /* XCLocalSwiftPackageReference "../Packages/OrcaCore" */;
+			productName = OrcaCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 56A658A5E5FF4A7F3D6B1602 /* Project object */;
+}
