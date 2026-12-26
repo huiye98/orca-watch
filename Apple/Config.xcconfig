@@ -1,0 +1,6 @@
+// 自定义配置（可选修改）
+// 如果免费 Apple ID 提示 Bundle ID 已被占用，只需修改下面这一行前缀即可：
+ORCA_BUNDLE_PREFIX = com.personal.orcawatch
+
+// 可选：在 Xcode 登录个人 Apple ID 后，可在此填写 Team ID 以便命令行一键无线续签
+// DEVELOPMENT_TEAM = YOUR_TEAM_ID
