@@ -692,10 +692,507 @@ struct OrcaCoreTests {
         #expect(WatchSnapshot.clip("sample_app_repo foo__bar", maxChars: 100) == "sample_app_repo foo__bar")
     }
 
+    @Test("PairingOffer parses valid relay block and rejects invalid origin/version/framing")
+    func pairingOfferWithRelayValidation() throws {
+        let pk = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let hostId = "AbCdEf0123456789" // 16-char base64url
+        let invite = String(repeating: "a", count: 43) // 43-char base64url
+
+        func encodeOffer(_ dict: [String: JSONValue]) -> String {
+            let str = CanonicalJSON.encode(.object(dict))
+            return "orca://pair?code=" + RelayCredential.base64URLEncode(Data(str.utf8))
+        }
+
+        let validRelay: JSONValue = .object([
+            "v": .int(1),
+            "directorUrl": .string("https://relay.example.com"),
+            "cellUrl": .string("https://cell-01.relay.example.com"),
+            "assignmentEpoch": .int(3),
+            "relayHostId": .string(hostId),
+            "inviteToken": .string(invite),
+            "e2eeFraming": .int(2),
+            "inviteExpiresAt": .int(1_900_000_000_000)
+        ])
+
+        let validURL = encodeOffer([
+            "v": .int(2),
+            "endpoint": .string("ws://192.0.2.10:6768"),
+            "deviceToken": .string("tok_relay_test"),
+            "publicKeyB64": .string(pk),
+            "relay": validRelay
+        ])
+        let parsed = try PairingOffer.parse(validURL)
+        #expect(parsed.relay?.v == 1)
+        #expect(parsed.relay?.directorUrl == "https://relay.example.com")
+        #expect(parsed.relay?.cellUrl == "https://cell-01.relay.example.com")
+        #expect(parsed.relay?.assignmentEpoch == 3)
+        #expect(parsed.relay?.relayHostId == hostId)
+        #expect(parsed.relay?.inviteToken == invite)
+        #expect(parsed.relay?.e2eeFraming == 2)
+
+        // Reject non-https origin (http://)
+        let badHttpOrigin = encodeOffer([
+            "v": .int(2),
+            "endpoint": .string("ws://192.0.2.10:6768"),
+            "deviceToken": .string("tok_relay_test"),
+            "publicKeyB64": .string(pk),
+            "relay": .object([
+                "v": .int(1),
+                "directorUrl": .string("http://relay.example.com"),
+                "cellUrl": .string("https://cell-01.relay.example.com"),
+                "assignmentEpoch": .int(1),
+                "relayHostId": .string(hostId),
+                "inviteToken": .string(invite),
+                "e2eeFraming": .int(2),
+                "inviteExpiresAt": .int(1_900_000_000_000)
+            ])
+        ])
+        #expect(throws: PairingOfferError.self) {
+            _ = try PairingOffer.parse(badHttpOrigin)
+        }
+
+        // Reject non-canonical origin with trailing slash or path
+        let badPathOrigin = encodeOffer([
+            "v": .int(2),
+            "endpoint": .string("ws://192.0.2.10:6768"),
+            "deviceToken": .string("tok_relay_test"),
+            "publicKeyB64": .string(pk),
+            "relay": .object([
+                "v": .int(1),
+                "directorUrl": .string("https://relay.example.com/"),
+                "cellUrl": .string("https://cell-01.relay.example.com"),
+                "assignmentEpoch": .int(1),
+                "relayHostId": .string(hostId),
+                "inviteToken": .string(invite),
+                "e2eeFraming": .int(2),
+                "inviteExpiresAt": .int(1_900_000_000_000)
+            ])
+        ])
+        #expect(throws: PairingOfferError.self) {
+            _ = try PairingOffer.parse(badPathOrigin)
+        }
+
+        // Reject unsupported relay version
+        let badVersion = encodeOffer([
+            "v": .int(2),
+            "endpoint": .string("ws://192.0.2.10:6768"),
+            "deviceToken": .string("tok_relay_test"),
+            "publicKeyB64": .string(pk),
+            "relay": .object([
+                "v": .int(2),
+                "directorUrl": .string("https://relay.example.com"),
+                "cellUrl": .string("https://cell-01.relay.example.com"),
+                "assignmentEpoch": .int(1),
+                "relayHostId": .string(hostId),
+                "inviteToken": .string(invite),
+                "e2eeFraming": .int(2),
+                "inviteExpiresAt": .int(1_900_000_000_000)
+            ])
+        ])
+        #expect(throws: PairingOfferError.self) {
+            _ = try PairingOffer.parse(badVersion)
+        }
+
+        // Reject unsupported e2eeFraming
+        let badFraming = encodeOffer([
+            "v": .int(2),
+            "endpoint": .string("ws://192.0.2.10:6768"),
+            "deviceToken": .string("tok_relay_test"),
+            "publicKeyB64": .string(pk),
+            "relay": .object([
+                "v": .int(1),
+                "directorUrl": .string("https://relay.example.com"),
+                "cellUrl": .string("https://cell-01.relay.example.com"),
+                "assignmentEpoch": .int(1),
+                "relayHostId": .string(hostId),
+                "inviteToken": .string(invite),
+                "e2eeFraming": .int(1),
+                "inviteExpiresAt": .int(1_900_000_000_000)
+            ])
+        ])
+        #expect(throws: PairingOfferError.self) {
+            _ = try PairingOffer.parse(badFraming)
+        }
+    }
+
+    @Test("RelayCredential hashToken matches SHA256(utf8(token)) base64url no-pad and builds wss connect URL")
+    func relayCredentialHashAndConnectURL() {
+        let minted = RelayCredential.mintResumeCredential()
+        #expect(minted.token.count == 43)
+        #expect(minted.hash.count == 43)
+        #expect(minted.reqId.hasPrefix("ow-"))
+        #expect(RelayCredential.isValidBase64URL(minted.token, expectedLength: 43))
+        #expect(RelayCredential.isValidBase64URL(minted.hash, expectedLength: 43))
+
+        // Verify SHA256 over UTF-8 token string bytes (not base64url-decoded bytes)
+        let expectedDigest = Data(SHA256.hash(data: Data(minted.token.utf8)))
+        let expectedHash = expectedDigest.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        #expect(minted.hash == expectedHash)
+        #expect(!minted.hash.contains("="))
+        #expect(!minted.hash.contains("+"))
+        #expect(!minted.hash.contains("/"))
+
+        let hostId = "AbCdEf0123456789"
+        let wsURL = RelayCredential.relayConnectWebSocketURL(baseUrl: "https://relay.example.com", relayHostId: hostId)
+        #expect(wsURL?.absoluteString == "wss://relay.example.com/v1/connect/AbCdEf0123456789")
+
+        let customPortURL = RelayCredential.relayConnectWebSocketURL(baseUrl: "https://relay.example.com:8443", relayHostId: hostId)
+        #expect(customPortURL?.absoluteString == "wss://relay.example.com:8443/v1/connect/AbCdEf0123456789")
+
+        #expect(RelayCredential.relayConnectWebSocketURL(baseUrl: "http://relay.example.com", relayHostId: hostId) == nil)
+        #expect(RelayCredential.relayConnectWebSocketURL(baseUrl: "https://relay.example.com/", relayHostId: hostId) == nil)
+        #expect(RelayCredential.relayConnectWebSocketURL(baseUrl: "https://relay.example.com:443", relayHostId: hostId) == nil)
+        #expect(RelayCredential.relayConnectWebSocketURL(baseUrl: "https://relay.example.com", relayHostId: "short") == nil)
+    }
+
+    @Test("E2EE v2 bidirectional handshake and encryption with transport=.relay and relayHostId")
+    func e2eeV2RelayHandshakeAndFraming() throws {
+        let desktopPriv = Curve25519.KeyAgreement.PrivateKey()
+        let desktopPubB64 = desktopPriv.publicKey.rawRepresentation.base64EncodedString()
+        let clientPriv = Curve25519.KeyAgreement.PrivateKey()
+        let clientNonce = Data((10..<42).map { UInt8($0) })
+        let desktopNonce = Data((50..<82).map { UInt8($0) })
+        let relayHostId = "RelayHostId12345"
+
+        let client = try OrcaE2EEv2Session(
+            desktopPublicKeyB64: desktopPubB64,
+            transport: .relay,
+            relayHostId: relayHostId,
+            clientPrivateKey: clientPriv,
+            clientNonce: clientNonce
+        )
+
+        let helloJSON = try JSONDecoder().decode(JSONValue.self, from: Data(client.helloText().utf8))
+        #expect(helloJSON["context"]?["transport"]?.stringValue == "relay")
+        #expect(helloJSON["context"]?["relayHostId"]?.stringValue == relayHostId)
+
+        let ready = makeReadyJSON(
+            desktopPubB64: desktopPubB64,
+            clientNonceB64: clientNonce.base64EncodedString(),
+            desktopNonceB64: desktopNonce.base64EncodedString(),
+            transport: "relay",
+            relayHostId: relayHostId
+        )
+        try client.acceptReadyText(ready)
+        #expect(client.isReady)
+
+        // Verify mismatched direct ready is rejected for relay session
+        let desktopShared = try NaClBoxKeyAgreement.deriveSharedKey(
+            privateKey: desktopPriv,
+            peerPublicKey: clientPriv.publicKey
+        )
+        let relayTranscript = OrcaE2EEv2Session.encodeTranscript(
+            clientPublicKey: clientPriv.publicKey.rawRepresentation,
+            clientNonce: clientNonce,
+            ciphers: ["aes-256-gcm"],
+            desktopPublicKey: desktopPriv.publicKey.rawRepresentation,
+            desktopNonce: desktopNonce,
+            selectedCipher: "aes-256-gcm",
+            transport: .relay,
+            relayHostId: relayHostId
+        )
+        let serverSchedule = OrcaE2EEv2Session.deriveKeySchedule(
+            sharedSecret: desktopShared,
+            transcript: relayTranscript,
+            clientNonce: clientNonce,
+            desktopNonce: desktopNonce
+        )
+        #expect(client.transcriptHashB64 == serverSchedule.transcriptHash.base64EncodedString())
+
+        // Client -> Desktop (counter 0)
+        let sealed = try client.sealText(#"{"id":"r1","method":"status.get"}"#)
+        let raw = try #require(Data(base64Encoded: sealed))
+        let c2sIV = OrcaE2EEv2Session.encodeAesGcmIV(
+            sessionId: serverSchedule.sessionId,
+            direction: .mobileToDesktop,
+            payloadKind: .text,
+            counter: 0
+        )
+        let c2sAAD = OrcaE2EEv2Session.encodeHeader(
+            sessionId: serverSchedule.sessionId,
+            direction: .mobileToDesktop,
+            payloadKind: .text,
+            counter: 0
+        )
+        let c2sBox = try AES.GCM.SealedBox(
+            nonce: try AES.GCM.Nonce(data: c2sIV),
+            ciphertext: raw.subdata(in: 28..<raw.count),
+            tag: raw.subdata(in: 12..<28)
+        )
+        let opened = try AES.GCM.open(c2sBox, using: serverSchedule.mobileToDesktopKey, authenticating: c2sAAD)
+        #expect(String(data: opened, encoding: .utf8) == #"{"id":"r1","method":"status.get"}"#)
+
+        // Desktop -> Client (counter 0)
+        let s2cIV = OrcaE2EEv2Session.encodeAesGcmIV(
+            sessionId: serverSchedule.sessionId,
+            direction: .desktopToMobile,
+            payloadKind: .text,
+            counter: 0
+        )
+        let s2cAAD = OrcaE2EEv2Session.encodeHeader(
+            sessionId: serverSchedule.sessionId,
+            direction: .desktopToMobile,
+            payloadKind: .text,
+            counter: 0
+        )
+        let s2cSealed = try AES.GCM.seal(
+            Data(#"{"id":"r1","ok":true}"#.utf8),
+            using: serverSchedule.desktopToMobileKey,
+            nonce: try AES.GCM.Nonce(data: s2cIV),
+            authenticating: s2cAAD
+        )
+        var s2cWire = Data()
+        s2cWire.append(s2cIV)
+        s2cWire.append(s2cSealed.tag)
+        s2cWire.append(s2cSealed.ciphertext)
+        #expect(try client.openText(s2cWire.base64EncodedString()) == #"{"id":"r1","ok":true}"#)
+    }
+
+    @Test("agentSession.send params & payloadFingerprint distinguish queued vs steer-now and WatchCommand decodes legacy sendMessage")
+    func agentSessionSendParamsAndFingerprint() throws {
+        let queued = OrcaMobileService.buildSendMessageParams(
+            sessionId: "sess-42",
+            text: "Run tests",
+            steerNow: false,
+            runtimeFence: 19,
+            idempotencyKey: "op-queue-1"
+        )
+        #expect(queued["delivery"]?.stringValue == "queue-if-active")
+        #expect(queued["body"]?["kind"]?.stringValue == "message")
+        #expect(queued["body"]?["role"]?.stringValue == "user")
+        #expect(queued["body"]?["blocks"]?.arrayValue?.first?["type"]?.stringValue == "text")
+        #expect(queued["body"]?["blocks"]?.arrayValue?.first?["text"]?.stringValue == "Run tests")
+        #expect(queued["envelope"]?["sessionId"]?.stringValue == "sess-42")
+        #expect(queued["envelope"]?["clientOperationId"]?.stringValue == "op-queue-1")
+        #expect(queued["envelope"]?["expectedRuntimeFence"]?.intValue == 19)
+
+        let expectedQueuedFp = CanonicalJSON.operationFingerprint(
+            method: "agentSession.send",
+            sessionId: "sess-42",
+            fields: [
+                "body": queued["body"]!,
+                "delivery": .string("queue-if-active")
+            ]
+        )
+        #expect(queued["envelope"]?["payloadFingerprint"]?.stringValue == expectedQueuedFp)
+
+        let steer = OrcaMobileService.buildSendMessageParams(
+            sessionId: "sess-42",
+            text: "Run tests",
+            steerNow: true,
+            runtimeFence: nil,
+            idempotencyKey: "op-steer-1"
+        )
+        #expect(steer["delivery"] == nil)
+        #expect(steer["envelope"]?["expectedRuntimeFence"] == .null)
+        let expectedSteerFp = CanonicalJSON.operationFingerprint(
+            method: "agentSession.send",
+            sessionId: "sess-42",
+            fields: ["body": steer["body"]!]
+        )
+        #expect(steer["envelope"]?["payloadFingerprint"]?.stringValue == expectedSteerFp)
+        #expect(expectedQueuedFp != expectedSteerFp)
+
+        // Legacy WatchCommand.sendMessage JSON without runtimeFence decodes cleanly
+        let legacyCmdJSON = """
+        {"sendMessage":{"hostId":"h1","sessionId":"s1","text":"hi","steerNow":false,"idempotencyKey":"k1"}}
+        """
+        let decodedLegacy = try JSONDecoder().decode(WatchCommand.self, from: Data(legacyCmdJSON.utf8))
+        #expect(decodedLegacy == .sendMessage(
+            hostId: "h1",
+            sessionId: "s1",
+            text: "hi",
+            steerNow: false,
+            runtimeFence: nil,
+            idempotencyKey: "k1"
+        ))
+    }
+
+    @Test("parseStructuredHistory extracts blocks[] text paragraphs and tool-call entries")
+    func parseStructuredHistoryBlocksAndToolCalls() throws {
+        let historyJSON = try JSONDecoder().decode(JSONValue.self, from: Data("""
+        {
+          "page": {
+            "fence": 7,
+            "working": true,
+            "actionablePromptIds": [],
+            "items": [
+              {
+                "itemId": "m-1",
+                "revision": 1,
+                "body": {
+                  "kind": "message",
+                  "role": "user",
+                  "blocks": [
+                    { "type": "text", "text": "First paragraph" },
+                    { "type": "image", "url": "ignored" },
+                    { "type": "text", "text": "Second paragraph" }
+                  ]
+                }
+              },
+              {
+                "itemId": "t-1",
+                "revision": 1,
+                "body": {
+                  "kind": "tool-call",
+                  "name": "Bash",
+                  "state": "running"
+                }
+              },
+              {
+                "itemId": "m-2",
+                "revision": 1,
+                "body": {
+                  "kind": "message",
+                  "role": "assistant",
+                  "text": "Fallback plain text"
+                }
+              }
+            ]
+          }
+        }
+        """.utf8))
+
+        let parsed = OrcaMobileService.parseStructuredHistory(historyJSON, hostId: "h1", sessionId: "s1")
+        #expect(parsed.fence == 7)
+        #expect(parsed.working == true)
+        #expect(parsed.entries.count == 3)
+        #expect(parsed.entries[0].kind == .user)
+        #expect(parsed.entries[0].text == "First paragraph Second paragraph")
+        #expect(parsed.entries[1].kind == .tool)
+        #expect(parsed.entries[1].title == "Bash")
+        #expect(parsed.entries[1].state == "running")
+        #expect(parsed.entries[1].text == "Bash · running")
+        #expect(parsed.entries[2].kind == .assistant)
+        #expect(parsed.entries[2].text == "Fallback plain text")
+    }
+
+    @Test("PairedHostProfile and WatchSnapshot backward-compatible decoding without relay/directEndpoints/transportKind")
+    func backwardCompatibleHostProfileAndSnapshot() throws {
+        let legacyProfileJSON = """
+        {
+          "id": "host-legacy",
+          "name": "Studio",
+          "endpoint": "ws://192.0.2.20:6768",
+          "deviceToken": "tok-1",
+          "publicKeyB64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "addedAt": 0
+        }
+        """
+        let profile = try JSONDecoder().decode(PairedHostProfile.self, from: Data(legacyProfileJSON.utf8))
+        #expect(profile.id == "host-legacy")
+        #expect(profile.directEndpoints.isEmpty)
+        #expect(profile.relay == nil)
+        #expect(profile.preferRelay == false)
+
+        let legacySnapJSON = """
+        {
+          "version": 1,
+          "generatedAtMs": 1700000000000,
+          "connectionStatus": "connected",
+          "hosts": [],
+          "agents": [],
+          "usage": {"providers": [], "dailyPoints": [], "updatedAtMs": 1700000000000},
+          "truncatedAgentCount": 0
+        }
+        """
+        let snap = try JSONDecoder().decode(WatchSnapshot.self, from: Data(legacySnapJSON.utf8))
+        #expect(snap.transportKind == nil)
+
+        let relaySnap = WatchSnapshot.bounded(
+            connectionStatus: .connected,
+            activeHostId: "host-legacy",
+            hosts: [],
+            agents: [],
+            usage: UsageSnapshot(),
+            transportKind: .relay
+        )
+        let roundTripped = try JSONDecoder().decode(WatchSnapshot.self, from: try JSONEncoder().encode(relaySnap))
+        #expect(roundTripped.transportKind == .relay)
+    }
+
+    @Test("OrcaMobileService read failover decision covers Wi-Fi <-> 5G switch and auth/4401 exclusions")
+    func mobileServiceReadFailoverHelpers() {
+        #expect(OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.connectionClosed("reset")))
+        #expect(OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.handshakeTimeout))
+        #expect(OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.requestTimeout("agent.list")))
+        #expect(OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.relayRejected(code: 4409, message: nil)))
+        #expect(OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.relayRejected(code: 4503, message: nil)))
+        #expect(!OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.relayRejected(code: 4401, message: nil)))
+        #expect(!OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.authenticationRejected("unauthorized")))
+        #expect(!OrcaMobileService.shouldFailoverRead(after: OrcaRPCError.rpcFailure(code: "bad_params", message: "bad")))
+
+        let nowMs: Int64 = 1_800_000_000_000
+        let activeRelay = StoredRelayConfig(
+            directorUrl: "https://relay.example.com",
+            cellUrl: "https://cell-01.relay.example.com",
+            assignmentEpoch: 1,
+            relayHostId: "AbCdEf0123456789",
+            resumeToken: String(repeating: "b", count: 43),
+            resumeTokenHash: String(repeating: "c", count: 43),
+            resumeVersion: 1,
+            resumeExpiresAtMs: nowMs + 86_400_000
+        )
+        let expiredRelay = StoredRelayConfig(
+            directorUrl: "https://relay.example.com",
+            cellUrl: "https://cell-01.relay.example.com",
+            assignmentEpoch: 1,
+            relayHostId: "AbCdEf0123456789",
+            resumeToken: String(repeating: "b", count: 43),
+            resumeTokenHash: String(repeating: "c", count: 43),
+            resumeVersion: 1,
+            resumeExpiresAtMs: nowMs - 1000
+        )
+
+        let dualHost = PairedHostProfile(
+            name: "Mac",
+            endpoint: "ws://192.0.2.10:6768",
+            deviceToken: "tok",
+            publicKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            directEndpoints: ["ws://192.0.2.10:6768", "ws://192.0.2.11:6768"],
+            relay: activeRelay
+        )
+        #expect(OrcaMobileService.failoverPreferRelay(after: .direct, profile: dualHost, nowMs: nowMs) == true)
+        #expect(OrcaMobileService.failoverPreferRelay(after: .relay, profile: dualHost, nowMs: nowMs) == false)
+        #expect(OrcaMobileService.failoverPreferRelay(after: nil, profile: dualHost, nowMs: nowMs) == nil)
+        #expect(
+            OrcaMobileService.deduplicatedDirectEndpoints(primary: dualHost.endpoint, extras: dualHost.directEndpoints)
+                == ["ws://192.0.2.10:6768", "ws://192.0.2.11:6768"]
+        )
+
+        let expiredHost = PairedHostProfile(
+            name: "Mac",
+            endpoint: "ws://192.0.2.10:6768",
+            deviceToken: "tok",
+            publicKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            relay: expiredRelay
+        )
+        #expect(OrcaMobileService.failoverPreferRelay(after: .direct, profile: expiredHost, nowMs: nowMs) == nil)
+        #expect(OrcaMobileService.failoverPreferRelay(after: .relay, profile: expiredHost, nowMs: nowMs) == false)
+    }
+
     // MARK: - Helpers
 
-    private func makeReadyJSON(desktopPubB64: String, clientNonceB64: String, desktopNonceB64: String) -> String {
-        CanonicalJSON.encode(.object([
+    private func makeReadyJSON(
+        desktopPubB64: String,
+        clientNonceB64: String,
+        desktopNonceB64: String,
+        transport: String = "direct",
+        relayHostId: String? = nil
+    ) -> String {
+        var ctx: [String: JSONValue] = [
+            "protocol": .string("orca-mobile-e2ee"),
+            "initiator": .string("mobile"),
+            "responder": .string("desktop"),
+            "transport": .string(transport)
+        ]
+        if let relayHostId {
+            ctx["relayHostId"] = .string(relayHostId)
+        }
+        return CanonicalJSON.encode(.object([
             "type": .string("e2ee_ready"),
             "v": .int(2),
             "desktopPublicKeyB64": .string(desktopPubB64),
@@ -706,12 +1203,7 @@ struct OrcaCoreTests {
                 "payloadKinds": .array([.string("text"), .string("binary")]),
                 "cipher": .string("aes-256-gcm")
             ]),
-            "context": .object([
-                "protocol": .string("orca-mobile-e2ee"),
-                "initiator": .string("mobile"),
-                "responder": .string("desktop"),
-                "transport": .string("direct")
-            ])
+            "context": .object(ctx)
         ]))
     }
 

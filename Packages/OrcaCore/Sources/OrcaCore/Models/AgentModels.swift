@@ -1,5 +1,61 @@
 import Foundation
 
+/// Active transport path used to reach the paired Orca desktop host.
+public enum ActiveTransportKind: String, Codable, Equatable, Hashable, Sendable {
+    case direct
+    case relay
+
+    public var displayLabel: String {
+        switch self {
+        case .direct: return "局域网直连"
+        case .relay: return "Orca Relay (5G)"
+        }
+    }
+}
+
+/// Long-lived Orca Cloud Relay resume credential and cell routing state stored in iPhone Keychain.
+public struct StoredRelayConfig: Codable, Equatable, Hashable, Sendable {
+    public var directorUrl: String
+    public var cellUrl: String
+    public var assignmentEpoch: Int
+    public var relayHostId: String
+    public var resumeToken: String
+    public var resumeTokenHash: String
+    public var resumeVersion: Int
+    public var resumeExpiresAtMs: Int64
+
+    public init(
+        directorUrl: String,
+        cellUrl: String,
+        assignmentEpoch: Int,
+        relayHostId: String,
+        resumeToken: String,
+        resumeTokenHash: String,
+        resumeVersion: Int,
+        resumeExpiresAtMs: Int64
+    ) {
+        self.directorUrl = directorUrl
+        self.cellUrl = cellUrl
+        self.assignmentEpoch = assignmentEpoch
+        self.relayHostId = relayHostId
+        self.resumeToken = resumeToken
+        self.resumeTokenHash = resumeTokenHash
+        self.resumeVersion = resumeVersion
+        self.resumeExpiresAtMs = resumeExpiresAtMs
+    }
+
+    public func isExpired(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
+        resumeExpiresAtMs > 0 && resumeExpiresAtMs <= nowMs
+    }
+
+    public func needsRotation(
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        thresholdMs: Int64 = 7 * 24 * 60 * 60 * 1000
+    ) -> Bool {
+        resumeExpiresAtMs > 0 && (resumeExpiresAtMs - nowMs) <= thresholdMs
+    }
+}
+
 /// A paired Orca desktop host stored securely in iPhone Keychain (`AFTER_FIRST_UNLOCK`).
 public struct PairedHostProfile: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -12,6 +68,9 @@ public struct PairedHostProfile: Codable, Equatable, Identifiable, Sendable {
     public var appVersion: String?
     public var addedAt: Date
     public var lastConnectedAt: Date?
+    public var directEndpoints: [String]
+    public var relay: StoredRelayConfig?
+    public var preferRelay: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -23,7 +82,10 @@ public struct PairedHostProfile: Codable, Equatable, Identifiable, Sendable {
         machineModel: String? = nil,
         appVersion: String? = nil,
         addedAt: Date = Date(),
-        lastConnectedAt: Date? = nil
+        lastConnectedAt: Date? = nil,
+        directEndpoints: [String] = [],
+        relay: StoredRelayConfig? = nil,
+        preferRelay: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -35,6 +97,42 @@ public struct PairedHostProfile: Codable, Equatable, Identifiable, Sendable {
         self.appVersion = appVersion
         self.addedAt = addedAt
         self.lastConnectedAt = lastConnectedAt
+        self.directEndpoints = directEndpoints
+        self.relay = relay
+        self.preferRelay = preferRelay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case endpoint
+        case deviceToken
+        case publicKeyB64
+        case pairedDeviceId
+        case machineModel
+        case appVersion
+        case addedAt
+        case lastConnectedAt
+        case directEndpoints
+        case relay
+        case preferRelay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.endpoint = try container.decode(String.self, forKey: .endpoint)
+        self.deviceToken = try container.decode(String.self, forKey: .deviceToken)
+        self.publicKeyB64 = try container.decode(String.self, forKey: .publicKeyB64)
+        self.pairedDeviceId = try container.decodeIfPresent(String.self, forKey: .pairedDeviceId)
+        self.machineModel = try container.decodeIfPresent(String.self, forKey: .machineModel)
+        self.appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion)
+        self.addedAt = try container.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
+        self.lastConnectedAt = try container.decodeIfPresent(Date.self, forKey: .lastConnectedAt)
+        self.directEndpoints = try container.decodeIfPresent([String].self, forKey: .directEndpoints) ?? []
+        self.relay = try container.decodeIfPresent(StoredRelayConfig.self, forKey: .relay)
+        self.preferRelay = try container.decodeIfPresent(Bool.self, forKey: .preferRelay) ?? false
     }
 
     /// Public, token-free summary safe to sync to Apple Watch.

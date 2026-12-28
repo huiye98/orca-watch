@@ -7,47 +7,104 @@ public struct HostStatusInfo: Equatable, Sendable {
     public let machineModel: String?
 }
 
+public struct PairHostOutcome: Equatable, Sendable {
+    public let status: HostStatusInfo
+    public let directEndpoints: [String]
+    public let relay: StoredRelayConfig?
+    public let transportKind: ActiveTransportKind
+}
+
+public struct HostConnectionUpdate: Equatable, Sendable {
+    public let hostId: String
+    public let transportKind: ActiveTransportKind
+    public let directEndpoints: [String]?
+    public let relay: StoredRelayConfig?
+    public let preferRelay: Bool
+}
+
+public struct ConnectionTestOutcome: Equatable, Sendable {
+    public let status: HostStatusInfo
+    public let transportKind: ActiveTransportKind
+    public let latencyMs: Int
+}
+
 /// High-level Orca Mobile RPC service converting live Orca RPC responses into compact Watch models.
 public actor OrcaMobileService {
     private var client: OrcaRPCClient?
     private var activeProfileId: String?
+    private var activeTransportKind: ActiveTransportKind?
+    private var ensuringTask: (hostId: String, generation: UInt64, task: Task<OrcaRPCClient, Error>)?
+    private var ensureGeneration: UInt64 = 0
     private var handledIdempotencyKeys: [String: Date] = [:]
+    private var onConnectionUpdate: (@Sendable (HostConnectionUpdate) -> Void)?
+    private var lastRelayConfirmAt: [String: Date] = [:]
+    private var autoProvisionAttemptedHostIds: Set<String> = []
 
     public init() {}
 
+    public func setConnectionUpdateHandler(_ handler: (@Sendable (HostConnectionUpdate) -> Void)?) {
+        self.onConnectionUpdate = handler
+    }
+
+    public var currentTransportKind: ActiveTransportKind? {
+        activeTransportKind
+    }
+
     public func connect(to profile: PairedHostProfile) async throws -> HostStatusInfo {
-        if activeProfileId != profile.id || client == nil {
-            await disconnect()
-            client = OrcaRPCClient(
-                endpoint: profile.endpoint,
-                deviceToken: profile.deviceToken,
-                serverPublicKeyB64: profile.publicKeyB64
-            )
-            activeProfileId = profile.id
-        }
-        guard let client else { throw OrcaRPCError.notConnected }
-        try await client.connect()
-        return try await fetchHostStatus(using: client, fallbackName: profile.name)
+        let rpc = try await ensureClient(for: profile)
+        return try await fetchHostStatus(using: rpc, fallbackName: profile.name)
+    }
+
+    /// Forces a fresh connection attempt and reports live host status, chosen transport, and latency.
+    public func testConnection(for profile: PairedHostProfile) async throws -> ConnectionTestOutcome {
+        await disconnect()
+        let start = Date()
+        let rpc = try await ensureClient(for: profile)
+        let status = try await fetchHostStatus(using: rpc, fallbackName: profile.name)
+        let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        return ConnectionTestOutcome(
+            status: status,
+            transportKind: activeTransportKind ?? .direct,
+            latencyMs: latencyMs
+        )
     }
 
     public func disconnect() async {
-        await client?.disconnect()
+        ensureGeneration &+= 1
+        let inFlight = ensuringTask?.task
+        ensuringTask = nil
+        inFlight?.cancel()
+
+        let existing = client
         client = nil
         activeProfileId = nil
+        activeTransportKind = nil
+        await existing?.disconnect()
     }
 
     /// Probes an `orca://pair` offer before saving it, returning the host's live machine metadata.
     public func verifyPairingOffer(_ offer: PairingOffer) async throws -> HostStatusInfo {
-        let probe = OrcaRPCClient(
-            endpoint: offer.endpoint,
-            deviceToken: offer.deviceToken,
-            serverPublicKeyB64: offer.publicKeyB64
-        )
+        try await verifyAndPairOffer(offer).status
+    }
+
+    /// Probes an `orca://pair` offer via Direct LAN (3.5s) or Orca Cloud Relay (`inviteToken`),
+    /// then fetches live host status, direct LAN endpoints, and installs a long-lived Relay resume credential.
+    public func verifyAndPairOffer(_ offer: PairingOffer) async throws -> PairHostOutcome {
+        let (probe, usedTransport) = try await connectOfferProbe(offer)
         defer {
             Task { await probe.disconnect() }
         }
-        try await probe.connect(timeoutSeconds: 10)
-        return try await fetchHostStatus(using: probe, fallbackName: offer.endpointHostLabel)
+
+        let status = try await fetchHostStatus(using: probe, fallbackName: offer.endpointHostLabel)
+        let directEndpoints = (try? await fetchDirectEndpoints(using: probe)) ?? []
+        let storedRelay = try? await provisionRelayCredential(using: probe, expectedCurrentHash: nil)
+
+        return PairHostOutcome(
+            status: status,
+            directEndpoints: directEndpoints,
+            relay: storedRelay,
+            transportKind: usedTransport
+        )
     }
 
     /// Fetches a fresh bounded `WatchSnapshot` (Agents + Workspaces + Bots + Usage + Stats) from the active Orca host.
@@ -56,49 +113,73 @@ public actor OrcaMobileService {
         allHosts: [PairedHostProfile],
         forceUsageRefresh: Bool = false
     ) async throws -> WatchSnapshot {
-        let rpc = try await ensureClient(for: activeHost)
+        try await executeReadWithFailover(for: activeHost) { rpc, transport, retryInPlace in
+            async let agentsResult: JSONValue = rpc.call(
+                method: "agent.list",
+                params: [:],
+                retryOnReconnect: retryInPlace
+            )
+            async let worktreesResult: JSONValue? = try? rpc.call(
+                method: "worktree.ps",
+                params: ["limit": .int(50)],
+                timeoutSeconds: 7.0,
+                retryOnReconnect: retryInPlace
+            )
+            async let botsListResult: JSONValue? = try? rpc.call(
+                method: "bots.list",
+                params: [:],
+                timeoutSeconds: 7.0,
+                retryOnReconnect: retryInPlace
+            )
+            async let botsRosterResult: JSONValue? = try? rpc.call(
+                method: "bots.roster",
+                params: [:],
+                timeoutSeconds: 7.0,
+                retryOnReconnect: retryInPlace
+            )
+            async let accountsResult: JSONValue? = try? rpc.call(
+                method: "accounts.list",
+                params: ["refreshUsage": .bool(forceUsageRefresh)],
+                timeoutSeconds: forceUsageRefresh ? 5.5 : 4.5,
+                retryOnReconnect: retryInPlace
+            )
+            async let statsResult: JSONValue? = try? rpc.call(
+                method: "stats.summary",
+                params: nil,
+                timeoutSeconds: 6.0,
+                retryOnReconnect: retryInPlace
+            )
 
-        async let agentsResult: JSONValue = rpc.call(method: "agent.list", params: [:])
-        async let worktreesResult: JSONValue? = try? rpc.call(
-            method: "worktree.ps",
-            params: ["limit": .int(50)]
-        )
-        async let botsListResult: JSONValue? = try? rpc.call(method: "bots.list", params: [:])
-        async let botsRosterResult: JSONValue? = try? rpc.call(method: "bots.roster", params: [:])
-        async let accountsResult: JSONValue? = try? rpc.call(
-            method: "accounts.list",
-            params: ["refreshUsage": .bool(forceUsageRefresh)]
-        )
-        async let statsResult: JSONValue? = try? rpc.call(method: "stats.summary", params: nil)
+            let rawAgents = try await agentsResult
+            let rawWorktrees = await worktreesResult
+            let rawBotsList = await botsListResult
+            let rawBotsRoster = await botsRosterResult
+            let rawAccounts = await accountsResult
+            let rawStats = await statsResult
 
-        let rawAgents = try await agentsResult
-        let rawWorktrees = await worktreesResult
-        let rawBotsList = await botsListResult
-        let rawBotsRoster = await botsRosterResult
-        let rawAccounts = await accountsResult
-        let rawStats = await statsResult
+            let parsedAgents = Self.parseAgents(from: rawAgents, hostId: activeHost.id)
+            let parsedWorktrees = Self.parseWorktrees(from: rawWorktrees, hostId: activeHost.id)
+            let parsedBots = Self.parseBots(
+                botsList: rawBotsList,
+                roster: rawBotsRoster,
+                hostId: activeHost.id,
+                agents: parsedAgents,
+                rawWorktrees: rawWorktrees
+            )
+            let usage = Self.parseUsage(accounts: rawAccounts, stats: rawStats)
 
-        let parsedAgents = Self.parseAgents(from: rawAgents, hostId: activeHost.id)
-        let parsedWorktrees = Self.parseWorktrees(from: rawWorktrees, hostId: activeHost.id)
-        let parsedBots = Self.parseBots(
-            botsList: rawBotsList,
-            roster: rawBotsRoster,
-            hostId: activeHost.id,
-            agents: parsedAgents,
-            rawWorktrees: rawWorktrees
-        )
-        let usage = Self.parseUsage(accounts: rawAccounts, stats: rawStats)
-
-        return WatchSnapshot.bounded(
-            connectionStatus: .connected,
-            statusMessage: nil,
-            activeHostId: activeHost.id,
-            hosts: allHosts.map(\.watchDescriptor),
-            agents: parsedAgents,
-            worktrees: parsedWorktrees,
-            bots: parsedBots,
-            usage: usage
-        )
+            return WatchSnapshot.bounded(
+                connectionStatus: .connected,
+                statusMessage: nil,
+                activeHostId: activeHost.id,
+                hosts: allHosts.map(\.watchDescriptor),
+                agents: parsedAgents,
+                worktrees: parsedWorktrees,
+                bots: parsedBots,
+                usage: usage,
+                transportKind: transport
+            )
+        }
     }
 
     /// Fetches on-demand chats and recent activities for a single Bot (`bots.chats` + `bots.activity`).
@@ -106,43 +187,51 @@ public actor OrcaMobileService {
         host: PairedHostProfile,
         botId: String
     ) async throws -> BotDetailPayload {
-        let rpc = try await ensureClient(for: host)
+        try await executeReadWithFailover(for: host) { rpc, _, retryInPlace in
+            async let chatsResult: Result<JSONValue, Error> = {
+                do {
+                    return .success(try await rpc.call(
+                        method: "bots.chats",
+                        params: ["botId": .string(botId)],
+                        retryOnReconnect: retryInPlace
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }()
+            async let activityResult: Result<JSONValue, Error> = {
+                do {
+                    return .success(try await rpc.call(
+                        method: "bots.activity",
+                        params: ["botId": .string(botId)],
+                        retryOnReconnect: retryInPlace
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }()
 
-        async let chatsResult: Result<JSONValue, Error> = {
-            do {
-                return .success(try await rpc.call(method: "bots.chats", params: ["botId": .string(botId)]))
-            } catch {
-                return .failure(error)
+            let chatsOutcome = await chatsResult
+            let activityOutcome = await activityResult
+
+            let rawChats = try? chatsOutcome.get()
+            let rawActivity = try? activityOutcome.get()
+
+            if rawChats == nil && rawActivity == nil {
+                if case .failure(let err) = chatsOutcome { throw err }
+                if case .failure(let err) = activityOutcome { throw err }
             }
-        }()
-        async let activityResult: Result<JSONValue, Error> = {
-            do {
-                return .success(try await rpc.call(method: "bots.activity", params: ["botId": .string(botId)]))
-            } catch {
-                return .failure(error)
-            }
-        }()
 
-        let chatsOutcome = await chatsResult
-        let activityOutcome = await activityResult
+            let chats = Self.parseBotChats(rawChats, limit: 12)
+            let activities = Self.parseBotActivities(rawActivity, limit: 10)
 
-        let rawChats = try? chatsOutcome.get()
-        let rawActivity = try? activityOutcome.get()
-
-        if rawChats == nil && rawActivity == nil {
-            if case .failure(let err) = chatsOutcome { throw err }
-            if case .failure(let err) = activityOutcome { throw err }
+            return BotDetailPayload(
+                hostId: host.id,
+                botId: botId,
+                chats: chats,
+                activities: activities
+            )
         }
-
-        let chats = Self.parseBotChats(rawChats, limit: 12)
-        let activities = Self.parseBotActivities(rawActivity, limit: 10)
-
-        return BotDetailPayload(
-            hostId: host.id,
-            botId: botId,
-            chats: chats,
-            activities: activities
-        )
     }
 
     /// Fetches recent messages/tool progress and any active pending approvals/questions for one agent.
@@ -151,62 +240,130 @@ public actor OrcaMobileService {
         sessionId: String,
         limit: Int = 14
     ) async throws -> AgentDetailPayload {
-        let rpc = try await ensureClient(for: host)
         let prefixedId = sessionId.hasPrefix("orca_session_id:") ? sessionId : "orca_session_id:\(sessionId)"
+        let boundedLimit = max(1, min(limit, 30))
 
-        async let readResult: JSONValue? = try? rpc.call(
-            method: "agent.read",
-            params: [
-                "id": .string(prefixedId),
-                "limit": .int(Int64(max(1, min(limit, 30))))
-            ]
-        )
-        async let historyResult: JSONValue? = try? rpc.call(
-            method: "agentSession.history",
-            params: [
-                "sessionId": .string(sessionId),
-                "direction": .string("tail"),
-                "limit": .int(20)
-            ]
-        )
+        return try await executeReadWithFailover(for: host) { rpc, _, retryInPlace in
+            async let readResult: Result<JSONValue, Error> = {
+                do {
+                    return .success(try await rpc.call(
+                        method: "agent.read",
+                        params: [
+                            "id": .string(prefixedId),
+                            "limit": .int(Int64(boundedLimit))
+                        ],
+                        retryOnReconnect: retryInPlace
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }()
+            async let historyResult: Result<JSONValue, Error> = {
+                do {
+                    return .success(try await rpc.call(
+                        method: "agentSession.history",
+                        params: [
+                            "sessionId": .string(sessionId),
+                            "direction": .string("tail"),
+                            "limit": .int(20)
+                        ],
+                        retryOnReconnect: retryInPlace
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }()
 
-        let rawRead = await readResult
-        let rawHistory = await historyResult
+            let readOutcome = await readResult
+            let historyOutcome = await historyResult
 
-        let (entriesFromRead, stateFromRead) = Self.parseAgentRead(rawRead)
-        let (fence, working, prompts, entriesFromHistory) = Self.parseStructuredHistory(
-            rawHistory,
-            hostId: host.id,
-            sessionId: sessionId
-        )
+            let rawRead = try? readOutcome.get()
+            let rawHistory = try? historyOutcome.get()
 
-        let entries = !entriesFromRead.isEmpty ? entriesFromRead : entriesFromHistory
-        let finalState: AgentRunState
-        if !prompts.isEmpty {
-            finalState = .needsInput
-        } else if working {
-            finalState = .working
-        } else {
-            finalState = stateFromRead
+            if rawRead == nil && rawHistory == nil {
+                if case .failure(let err) = readOutcome { throw err }
+                if case .failure(let err) = historyOutcome { throw err }
+            }
+
+            let (entriesFromRead, stateFromRead) = Self.parseAgentRead(rawRead)
+            let (fence, working, prompts, entriesFromHistory) = Self.parseStructuredHistory(
+                rawHistory,
+                hostId: host.id,
+                sessionId: sessionId
+            )
+
+            let entries = !entriesFromRead.isEmpty ? entriesFromRead : entriesFromHistory
+            let finalState: AgentRunState
+            if !prompts.isEmpty {
+                finalState = .needsInput
+            } else if working {
+                finalState = .working
+            } else {
+                finalState = stateFromRead
+            }
+
+            return AgentDetailPayload(
+                hostId: host.id,
+                sessionId: sessionId,
+                state: finalState,
+                runtimeFence: fence,
+                isWorking: working,
+                entries: Array(entries.suffix(limit)),
+                pendingPrompts: prompts
+            )
         }
-
-        return AgentDetailPayload(
-            hostId: host.id,
-            sessionId: sessionId,
-            state: finalState,
-            runtimeFence: fence,
-            isWorking: working,
-            entries: Array(entries.suffix(limit)),
-            pendingPrompts: prompts
-        )
     }
 
-    /// Sends a message or voice reply to a chat agent (with idempotency deduplication).
+    /// Builds exact wire params for mobile-native `agentSession.send` including `payloadFingerprint`.
+    public static func buildSendMessageParams(
+        sessionId: String,
+        text: String,
+        steerNow: Bool,
+        runtimeFence: Int?,
+        idempotencyKey: String
+    ) -> [String: JSONValue] {
+        let body: JSONValue = .object([
+            "kind": .string("message"),
+            "role": .string("user"),
+            "blocks": .array([
+                .object([
+                    "type": .string("text"),
+                    "text": .string(text)
+                ])
+            ])
+        ])
+
+        var fields: [String: JSONValue] = ["body": body]
+        if !steerNow {
+            fields["delivery"] = .string("queue-if-active")
+        }
+
+        let fingerprint = CanonicalJSON.operationFingerprint(
+            method: "agentSession.send",
+            sessionId: sessionId,
+            fields: fields
+        )
+
+        let envelope: JSONValue = .object([
+            "sessionId": .string(sessionId),
+            "clientOperationId": .string(idempotencyKey),
+            "expectedRuntimeFence": runtimeFence.map { .int(Int64($0)) } ?? .null,
+            "payloadFingerprint": .string(fingerprint)
+        ])
+
+        var params = fields
+        params["envelope"] = envelope
+        return params
+    }
+
+    /// Sends a message or voice reply to a chat agent via mobile-native `agentSession.send`
+    /// (with idempotency deduplication and no duplicate write retries).
     public func sendMessage(
         host: PairedHostProfile,
         sessionId: String,
         text: String,
         steerNow: Bool,
+        runtimeFence: Int? = nil,
         idempotencyKey: String
     ) async throws {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -217,15 +374,14 @@ public actor OrcaMobileService {
             return
         }
         let rpc = try await ensureClient(for: host)
-        let prefixedId = sessionId.hasPrefix("orca_session_id:") ? sessionId : "orca_session_id:\(sessionId)"
-        var params: [String: JSONValue] = [
-            "id": .string(prefixedId),
-            "text": .string(cleaned)
-        ]
-        if steerNow {
-            params["now"] = .bool(true)
-        }
-        _ = try await rpc.call(method: "agent.send", params: params)
+        let params = Self.buildSendMessageParams(
+            sessionId: sessionId,
+            text: cleaned,
+            steerNow: steerNow,
+            runtimeFence: runtimeFence,
+            idempotencyKey: idempotencyKey
+        )
+        _ = try await rpc.call(method: "agentSession.send", params: params, retryOnReconnect: false)
         recordKey(idempotencyKey)
     }
 
@@ -274,7 +430,7 @@ public actor OrcaMobileService {
         let rpcMethod = promptKind == .approval
             ? "agentSession.respondToApproval"
             : "agentSession.respondToQuestion"
-        _ = try await rpc.call(method: rpcMethod, params: params)
+        _ = try await rpc.call(method: rpcMethod, params: params, retryOnReconnect: false)
         recordKey(idempotencyKey)
     }
 
@@ -300,27 +456,521 @@ public actor OrcaMobileService {
             "expectedRuntimeFence": runtimeFence.map { .int(Int64($0)) } ?? .null,
             "payloadFingerprint": .string(fingerprint)
         ])
-        _ = try await rpc.call(method: "agentSession.cancel", params: ["envelope": envelope])
+        _ = try await rpc.call(
+            method: "agentSession.cancel",
+            params: ["envelope": envelope],
+            retryOnReconnect: false
+        )
         recordKey(idempotencyKey)
     }
 
-    // MARK: - Connection & Idempotency Helpers
+    // MARK: - Dual-Transport Connection, Failover & Relay Provisioning
 
-    private func ensureClient(for profile: PairedHostProfile) async throws -> OrcaRPCClient {
-        if activeProfileId != profile.id || client == nil {
+    /// Runs a read-only RPC block and, when a transport error occurs (e.g. Wi-Fi -> 5G switch
+    /// killing an existing `.direct` socket), fails over once to the alternate transport path.
+    private func executeReadWithFailover<T: Sendable>(
+        for profile: PairedHostProfile,
+        _ body: (OrcaRPCClient, ActiveTransportKind?, Bool) async throws -> T
+    ) async throws -> T {
+        let firstRpc = try await ensureClient(for: profile)
+        let firstTransport = activeTransportKind
+        let alternatePreferRelay = Self.failoverPreferRelay(after: firstTransport, profile: profile)
+        // When an alternate transport is available, skip dead-path in-place reconnect so
+        // Wi-Fi -> 5G switches fail over immediately instead of waiting on a dead LAN socket.
+        let retryInPlaceOnFirstAttempt = (alternatePreferRelay == nil)
+
+        do {
+            return try await body(firstRpc, firstTransport, retryInPlaceOnFirstAttempt)
+        } catch {
+            guard Self.shouldFailoverRead(after: error),
+                  let nextPreferRelay = alternatePreferRelay else {
+                throw error
+            }
             await disconnect()
-            client = OrcaRPCClient(
-                endpoint: profile.endpoint,
+            let fallbackRpc = try await ensureClient(for: profile, overridePreferRelay: nextPreferRelay)
+            let fallbackTransport = activeTransportKind
+            return try await body(fallbackRpc, fallbackTransport, true)
+        }
+    }
+
+    public static func shouldFailoverRead(after error: Error) -> Bool {
+        guard let rpcErr = error as? OrcaRPCError else { return false }
+        switch rpcErr {
+        case .connectionClosed, .handshakeTimeout, .requestTimeout, .notConnected:
+            return true
+        case .relayRejected(let code, _):
+            return code != 4401
+        case .authenticationRejected, .rpcFailure, .invalidEndpoint, .invalidResponse:
+            return false
+        }
+    }
+
+    public static func failoverPreferRelay(
+        after failedTransport: ActiveTransportKind?,
+        profile: PairedHostProfile,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Bool? {
+        switch failedTransport {
+        case .direct:
+            guard let relay = profile.relay, !relay.isExpired(nowMs: nowMs) else { return nil }
+            return true
+        case .relay:
+            let hasDirect = !deduplicatedDirectEndpoints(
+                primary: profile.endpoint,
+                extras: profile.directEndpoints
+            ).isEmpty
+            return hasDirect ? false : nil
+        case nil:
+            return nil
+        }
+    }
+
+    private func ensureClient(
+        for profile: PairedHostProfile,
+        overridePreferRelay: Bool? = nil
+    ) async throws -> OrcaRPCClient {
+        if overridePreferRelay == nil,
+           activeProfileId == profile.id,
+           let existing = client,
+           await existing.connected {
+            return existing
+        }
+
+        if overridePreferRelay == nil,
+           let inFlight = ensuringTask,
+           inFlight.hostId == profile.id {
+            return try await inFlight.task.value
+        }
+
+        await disconnect()
+
+        ensureGeneration &+= 1
+        let gen = ensureGeneration
+        let task = Task {
+            try await self.performEnsureClient(
+                for: profile,
+                overridePreferRelay: overridePreferRelay,
+                generation: gen
+            )
+        }
+        ensuringTask = (hostId: profile.id, generation: gen, task: task)
+        defer {
+            if ensuringTask?.generation == gen {
+                ensuringTask = nil
+            }
+        }
+        return try await task.value
+    }
+
+    private func performEnsureClient(
+        for profile: PairedHostProfile,
+        overridePreferRelay: Bool?,
+        generation: UInt64
+    ) async throws -> OrcaRPCClient {
+        let hasUsableRelay = profile.relay.map { !$0.isExpired() } ?? false
+        let shouldPreferRelay = overridePreferRelay ?? profile.preferRelay
+        let chosenClient: OrcaRPCClient
+        let chosenTransport: ActiveTransportKind
+        var updatedRelay: StoredRelayConfig? = profile.relay
+
+        if shouldPreferRelay && hasUsableRelay, let relayConfig = profile.relay {
+            do {
+                let (relayClient, resolvedRelay) = try await connectViaRelayResume(
+                    profile: profile,
+                    relay: relayConfig,
+                    timeoutSeconds: 8.0
+                )
+                chosenClient = relayClient
+                chosenTransport = .relay
+                updatedRelay = resolvedRelay
+            } catch let err as OrcaRPCError {
+                if case .authenticationRejected = err {
+                    throw err
+                }
+                chosenClient = try await connectViaDirectEndpoints(profile: profile, timeoutSeconds: 2.5)
+                chosenTransport = .direct
+            } catch {
+                chosenClient = try await connectViaDirectEndpoints(profile: profile, timeoutSeconds: 2.5)
+                chosenTransport = .direct
+            }
+        } else {
+            do {
+                chosenClient = try await connectViaDirectEndpoints(profile: profile, timeoutSeconds: 2.5)
+                chosenTransport = .direct
+            } catch let directErr {
+                if let rpcErr = directErr as? OrcaRPCError, case .authenticationRejected = rpcErr {
+                    throw rpcErr
+                }
+                guard hasUsableRelay, let relayConfig = profile.relay else {
+                    throw directErr
+                }
+                let (relayClient, resolvedRelay) = try await connectViaRelayResume(
+                    profile: profile,
+                    relay: relayConfig,
+                    timeoutSeconds: 8.0
+                )
+                chosenClient = relayClient
+                chosenTransport = .relay
+                updatedRelay = resolvedRelay
+            }
+        }
+
+        guard self.ensureGeneration == generation, !Task.isCancelled else {
+            await chosenClient.disconnect()
+            throw OrcaRPCError.connectionClosed("superseded")
+        }
+
+        self.client = chosenClient
+        self.activeProfileId = profile.id
+        self.activeTransportKind = chosenTransport
+
+        emitConnectionUpdate(HostConnectionUpdate(
+            hostId: profile.id,
+            transportKind: chosenTransport,
+            directEndpoints: nil,
+            relay: updatedRelay,
+            preferRelay: chosenTransport == .relay
+        ))
+
+        if chosenTransport == .relay, let relayForConfirm = updatedRelay {
+            let hostId = profile.id
+            Task { [weak self] in
+                await self?.confirmAndMaybeRotateRelay(using: chosenClient, hostId: hostId, relay: relayForConfirm)
+            }
+        } else if chosenTransport == .direct && profile.relay == nil && !autoProvisionAttemptedHostIds.contains(profile.id) {
+            autoProvisionAttemptedHostIds.insert(profile.id)
+            let hostId = profile.id
+            Task { [weak self] in
+                await self?.bestEffortRefreshEndpointsAndProvisionRelay(using: chosenClient, hostId: hostId)
+            }
+        }
+
+        return chosenClient
+    }
+
+    private func connectOfferProbe(_ offer: PairingOffer) async throws -> (OrcaRPCClient, ActiveTransportKind) {
+        let directProbe = OrcaRPCClient(
+            target: .direct(endpoint: offer.endpoint),
+            deviceToken: offer.deviceToken,
+            serverPublicKeyB64: offer.publicKeyB64
+        )
+        do {
+            try await directProbe.connect(timeoutSeconds: 3.5)
+            return (directProbe, .direct)
+        } catch let directErr {
+            await directProbe.disconnect()
+            if let rpcErr = directErr as? OrcaRPCError, case .authenticationRejected = rpcErr {
+                throw rpcErr
+            }
+            guard let relayOffer = offer.relay, !relayOffer.isExpired() else {
+                throw directErr
+            }
+
+            let relayClient = try await connectRelayInvite(
+                offer: offer,
+                relay: relayOffer,
+                timeoutSeconds: 8.0
+            )
+            return (relayClient, .relay)
+        }
+    }
+
+    private func connectRelayInvite(
+        offer: PairingOffer,
+        relay: PairingRelayOffer,
+        timeoutSeconds: TimeInterval
+    ) async throws -> OrcaRPCClient {
+        let initial = OrcaRPCClient(
+            target: .relay(
+                cellUrl: relay.cellUrl,
+                directorUrl: relay.directorUrl,
+                relayHostId: relay.relayHostId,
+                credential: relay.inviteToken,
+                expectedKind: .invite
+            ),
+            deviceToken: offer.deviceToken,
+            serverPublicKeyB64: offer.publicKeyB64
+        )
+        do {
+            try await initial.connect(timeoutSeconds: timeoutSeconds)
+            return initial
+        } catch let rpcErr as OrcaRPCError where rpcErr.isRelayMovableRejection {
+            await initial.disconnect()
+            let moved = try await OrcaRPCClient.resolveRelayDirector(
+                directorUrl: relay.directorUrl,
+                relayHostId: relay.relayHostId,
+                credential: relay.inviteToken,
+                currentEpoch: relay.assignmentEpoch,
+                timeoutSeconds: 6.0
+            )
+            let retried = OrcaRPCClient(
+                target: .relay(
+                    cellUrl: moved.cellUrl,
+                    directorUrl: relay.directorUrl,
+                    relayHostId: relay.relayHostId,
+                    credential: relay.inviteToken,
+                    expectedKind: .invite
+                ),
+                deviceToken: offer.deviceToken,
+                serverPublicKeyB64: offer.publicKeyB64
+            )
+            do {
+                try await retried.connect(timeoutSeconds: timeoutSeconds)
+                return retried
+            } catch {
+                await retried.disconnect()
+                throw error
+            }
+        } catch {
+            await initial.disconnect()
+            throw error
+        }
+    }
+
+    private func connectViaDirectEndpoints(
+        profile: PairedHostProfile,
+        timeoutSeconds: TimeInterval
+    ) async throws -> OrcaRPCClient {
+        let endpoints = Self.deduplicatedDirectEndpoints(primary: profile.endpoint, extras: profile.directEndpoints)
+        var lastError: Error = OrcaRPCError.handshakeTimeout
+
+        for endpoint in endpoints {
+            let candidate = OrcaRPCClient(
+                target: .direct(endpoint: endpoint),
                 deviceToken: profile.deviceToken,
                 serverPublicKeyB64: profile.publicKeyB64
             )
-            activeProfileId = profile.id
+            do {
+                try await candidate.connect(timeoutSeconds: timeoutSeconds)
+                return candidate
+            } catch let rpcErr as OrcaRPCError {
+                await candidate.disconnect()
+                if case .authenticationRejected = rpcErr {
+                    throw rpcErr
+                }
+                lastError = rpcErr
+            } catch {
+                await candidate.disconnect()
+                lastError = error
+            }
         }
-        guard let client else { throw OrcaRPCError.notConnected }
-        if await !client.connected {
-            try await client.connect()
+
+        throw lastError
+    }
+
+    private func connectViaRelayResume(
+        profile: PairedHostProfile,
+        relay: StoredRelayConfig,
+        timeoutSeconds: TimeInterval
+    ) async throws -> (OrcaRPCClient, StoredRelayConfig) {
+        var activeRelay = relay
+        let initial = OrcaRPCClient(
+            target: .relay(
+                cellUrl: activeRelay.cellUrl,
+                directorUrl: activeRelay.directorUrl,
+                relayHostId: activeRelay.relayHostId,
+                credential: activeRelay.resumeToken,
+                expectedKind: .resume
+            ),
+            deviceToken: profile.deviceToken,
+            serverPublicKeyB64: profile.publicKeyB64
+        )
+
+        do {
+            try await initial.connect(timeoutSeconds: timeoutSeconds)
+            return (initial, activeRelay)
+        } catch let rpcErr as OrcaRPCError where rpcErr.isRelayMovableRejection {
+            await initial.disconnect()
+            let moved = try await OrcaRPCClient.resolveRelayDirector(
+                directorUrl: activeRelay.directorUrl,
+                relayHostId: activeRelay.relayHostId,
+                credential: activeRelay.resumeToken,
+                currentEpoch: activeRelay.assignmentEpoch,
+                timeoutSeconds: 6.0
+            )
+            activeRelay.cellUrl = moved.cellUrl
+            activeRelay.assignmentEpoch = moved.assignmentEpoch
+
+            let retried = OrcaRPCClient(
+                target: .relay(
+                    cellUrl: activeRelay.cellUrl,
+                    directorUrl: activeRelay.directorUrl,
+                    relayHostId: activeRelay.relayHostId,
+                    credential: activeRelay.resumeToken,
+                    expectedKind: .resume
+                ),
+                deviceToken: profile.deviceToken,
+                serverPublicKeyB64: profile.publicKeyB64
+            )
+            do {
+                try await retried.connect(timeoutSeconds: timeoutSeconds)
+                return (retried, activeRelay)
+            } catch {
+                await retried.disconnect()
+                throw error
+            }
+        } catch {
+            await initial.disconnect()
+            throw error
         }
-        return client
+    }
+
+    private func fetchDirectEndpoints(using rpc: OrcaRPCClient) async throws -> [String] {
+        let res = try await rpc.call(method: "pairing.getDirectEndpoints", params: [:], timeoutSeconds: 5.0)
+        return res["endpoints"]?.arrayValue?.compactMap(\.stringValue).filter { !$0.isEmpty } ?? []
+    }
+
+    private func provisionRelayCredential(
+        using rpc: OrcaRPCClient,
+        expectedCurrentHash: String?
+    ) async throws -> StoredRelayConfig? {
+        let minted = RelayCredential.mintResumeCredential()
+        var provisionParams: [String: JSONValue] = [
+            "reqId": .string(minted.reqId),
+            "newResumeTokenHash": .string(minted.hash)
+        ]
+        if let expectedCurrentHash {
+            provisionParams["expectedCurrentHash"] = .string(expectedCurrentHash)
+        }
+
+        _ = try await rpc.call(
+            method: "pairing.provisionRelay",
+            params: provisionParams,
+            timeoutSeconds: 8.0,
+            retryOnReconnect: false
+        )
+
+        let endpointsRes = try await rpc.call(
+            method: "pairing.getEndpoints",
+            params: ["installReqId": .string(minted.reqId)],
+            timeoutSeconds: 6.0,
+            retryOnReconnect: false
+        )
+
+        guard let installStatus = endpointsRes["installStatus"],
+              installStatus["state"]?.stringValue == "committed",
+              let result = installStatus["result"],
+              let relayObj = endpointsRes["relay"],
+              let directorUrl = relayObj["directorUrl"]?.stringValue,
+              let cellUrl = relayObj["cellUrl"]?.stringValue,
+              let relayHostId = relayObj["relayHostId"]?.stringValue,
+              RelayCredential.canonicalHTTPSOrigin(directorUrl) != nil,
+              RelayCredential.canonicalHTTPSOrigin(cellUrl) != nil,
+              RelayCredential.isValidBase64URL(relayHostId, expectedLength: RelayCredential.relayHostIdLength),
+              let assignmentEpoch = relayObj["assignmentEpoch"]?.intValue,
+              let currentVersion = result["currentVersion"]?.intValue,
+              let resumeExpiresAtMs = result["resumeExpiresAt"]?.int64Value else {
+            return nil
+        }
+
+        return StoredRelayConfig(
+            directorUrl: directorUrl,
+            cellUrl: cellUrl,
+            assignmentEpoch: assignmentEpoch,
+            relayHostId: relayHostId,
+            resumeToken: minted.token,
+            resumeTokenHash: minted.hash,
+            resumeVersion: currentVersion,
+            resumeExpiresAtMs: resumeExpiresAtMs
+        )
+    }
+
+    private func confirmAndMaybeRotateRelay(
+        using rpc: OrcaRPCClient,
+        hostId: String,
+        relay: StoredRelayConfig
+    ) async {
+        let now = Date()
+        if let last = lastRelayConfirmAt[hostId], now.timeIntervalSince(last) < 300 {
+            return
+        }
+        lastRelayConfirmAt[hostId] = now
+
+        var current = relay
+        let confirmReqId = RelayCredential.makeRequestId(prefix: "confirm")
+        if let res = try? await rpc.call(
+            method: "pairing.getEndpoints",
+            params: ["resumeConfirmReqId": .string(confirmReqId)],
+            timeoutSeconds: 6.0,
+            retryOnReconnect: false
+        ) {
+            if let relayObj = res["relay"] {
+                if let d = relayObj["directorUrl"]?.stringValue, RelayCredential.canonicalHTTPSOrigin(d) != nil {
+                    current.directorUrl = d
+                }
+                if let c = relayObj["cellUrl"]?.stringValue, RelayCredential.canonicalHTTPSOrigin(c) != nil {
+                    current.cellUrl = c
+                }
+                if let epoch = relayObj["assignmentEpoch"]?.intValue {
+                    current.assignmentEpoch = epoch
+                }
+            }
+            if let confirm = res["resumeConfirmation"] {
+                if let ver = confirm["currentVersion"]?.intValue {
+                    current.resumeVersion = ver
+                }
+                if let expires = confirm["resumeExpiresAt"]?.int64Value {
+                    current.resumeExpiresAtMs = expires
+                }
+            }
+            if current != relay {
+                emitConnectionUpdate(HostConnectionUpdate(
+                    hostId: hostId,
+                    transportKind: .relay,
+                    directEndpoints: nil,
+                    relay: current,
+                    preferRelay: true
+                ))
+            }
+        }
+
+        // Rotate resume credential if within 7 days of expiry
+        if current.needsRotation() {
+            if let rotated = try? await provisionRelayCredential(
+                using: rpc,
+                expectedCurrentHash: current.resumeTokenHash
+            ) {
+                emitConnectionUpdate(HostConnectionUpdate(
+                    hostId: hostId,
+                    transportKind: .relay,
+                    directEndpoints: nil,
+                    relay: rotated,
+                    preferRelay: true
+                ))
+            }
+        }
+    }
+
+    private func bestEffortRefreshEndpointsAndProvisionRelay(
+        using rpc: OrcaRPCClient,
+        hostId: String
+    ) async {
+        let endpoints = try? await fetchDirectEndpoints(using: rpc)
+        let provisioned = try? await provisionRelayCredential(using: rpc, expectedCurrentHash: nil)
+        guard (endpoints?.isEmpty == false) || provisioned != nil else { return }
+        emitConnectionUpdate(HostConnectionUpdate(
+            hostId: hostId,
+            transportKind: .direct,
+            directEndpoints: endpoints,
+            relay: provisioned,
+            preferRelay: false
+        ))
+    }
+
+    private func emitConnectionUpdate(_ update: HostConnectionUpdate) {
+        onConnectionUpdate?(update)
+    }
+
+    public static func deduplicatedDirectEndpoints(primary: String, extras: [String]) -> [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for candidate in [primary] + extras {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
+            seen.insert(trimmed)
+            ordered.append(trimmed)
+        }
+        return ordered
     }
 
     private func fetchHostStatus(using rpc: OrcaRPCClient, fallbackName: String) async throws -> HostStatusInfo {
@@ -907,7 +1557,19 @@ public actor OrcaMobileService {
                 }
             } else if bodyKind == "message" {
                 let role = body["role"]?.stringValue ?? "assistant"
-                let text = WatchSnapshot.clip(body["text"]?.stringValue ?? "", maxChars: 240)
+                let rawText: String
+                if let blocks = body["blocks"]?.arrayValue {
+                    let joined = blocks.compactMap { block -> String? in
+                        guard block["type"]?.stringValue == "text",
+                              let t = block["text"]?.stringValue,
+                              !t.isEmpty else { return nil }
+                        return t
+                    }.joined(separator: "\n")
+                    rawText = joined.isEmpty ? (body["text"]?.stringValue ?? "") : joined
+                } else {
+                    rawText = body["text"]?.stringValue ?? ""
+                }
+                let text = WatchSnapshot.clip(rawText, maxChars: 240)
                 if !text.isEmpty {
                     fallbackEntries.append(AgentMessageEntry(
                         id: "h-\(idx)-\(itemId)",
@@ -916,6 +1578,16 @@ public actor OrcaMobileService {
                         text: text
                     ))
                 }
+            } else if bodyKind == "tool-call" {
+                let name = body["name"]?.stringValue ?? "Tool"
+                let toolState = body["state"]?.stringValue
+                fallbackEntries.append(AgentMessageEntry(
+                    id: "h-\(idx)-\(itemId)",
+                    kind: .tool,
+                    title: name,
+                    text: WatchSnapshot.clip(toolState.map { "\(name) · \($0)" } ?? name, maxChars: 120),
+                    state: toolState
+                ))
             } else if bodyKind == "status" {
                 let text = WatchSnapshot.clip(body["text"]?.stringValue ?? "", maxChars: 120)
                 if !text.isEmpty {

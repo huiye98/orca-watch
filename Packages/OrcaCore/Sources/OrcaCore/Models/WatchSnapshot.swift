@@ -36,6 +36,7 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
     public let usage: UsageSnapshot
     public let truncatedAgentCount: Int
     public let truncatedWorktreeCount: Int
+    public let transportKind: ActiveTransportKind?
 
     public init(
         version: Int = WatchSnapshot.schemaVersion,
@@ -49,7 +50,8 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
         bots: [BotSummary] = [],
         usage: UsageSnapshot = UsageSnapshot(),
         truncatedAgentCount: Int = 0,
-        truncatedWorktreeCount: Int = 0
+        truncatedWorktreeCount: Int = 0,
+        transportKind: ActiveTransportKind? = nil
     ) {
         self.version = version
         self.generatedAtMs = generatedAtMs
@@ -63,6 +65,7 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
         self.usage = usage
         self.truncatedAgentCount = truncatedAgentCount
         self.truncatedWorktreeCount = truncatedWorktreeCount
+        self.transportKind = transportKind
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -78,6 +81,7 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
         case usage
         case truncatedAgentCount
         case truncatedWorktreeCount
+        case transportKind
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +100,7 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
         self.usage = try container.decodeIfPresent(UsageSnapshot.self, forKey: .usage) ?? UsageSnapshot()
         self.truncatedAgentCount = try container.decodeIfPresent(Int.self, forKey: .truncatedAgentCount) ?? 0
         self.truncatedWorktreeCount = try container.decodeIfPresent(Int.self, forKey: .truncatedWorktreeCount) ?? 0
+        self.transportKind = try container.decodeIfPresent(ActiveTransportKind.self, forKey: .transportKind)
     }
 
     public static let empty = WatchSnapshot(
@@ -150,6 +155,7 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
         worktrees: [WorkspaceSummary] = [],
         bots: [BotSummary] = [],
         usage: UsageSnapshot,
+        transportKind: ActiveTransportKind? = nil,
         maxBytes: Int = WatchSnapshot.maxEncodedBytes
     ) -> WatchSnapshot {
         let sortedAgents = agents.sorted { lhs, rhs in
@@ -273,7 +279,8 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
             bots: Array(baseBots.prefix(botLimit)),
             usage: usage,
             truncatedAgentCount: max(0, sortedAgents.count - agentLimit),
-            truncatedWorktreeCount: max(0, sortedWorktrees.count - worktreeLimit)
+            truncatedWorktreeCount: max(0, sortedWorktrees.count - worktreeLimit),
+            transportKind: transportKind
         )
         if fits(fullCandidate) {
             return fullCandidate
@@ -298,7 +305,8 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
                 bots: Array(tightBots.prefix(botLimit)),
                 usage: currentUsage,
                 truncatedAgentCount: max(0, sortedAgents.count - agentLimit),
-                truncatedWorktreeCount: max(0, sortedWorktrees.count - worktreeLimit)
+                truncatedWorktreeCount: max(0, sortedWorktrees.count - worktreeLimit),
+                transportKind: transportKind
             )
             if fits(candidate) {
                 return candidate
@@ -351,7 +359,8 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
                     updatedAtMs: usage.updatedAtMs
                 ),
                 truncatedAgentCount: max(0, sortedAgents.count - bAgents),
-                truncatedWorktreeCount: max(0, sortedWorktrees.count - bWorktrees)
+                truncatedWorktreeCount: max(0, sortedWorktrees.count - bWorktrees),
+                transportKind: transportKind
             )
             if fits(candidate) {
                 return candidate
@@ -377,7 +386,8 @@ public struct WatchSnapshot: Codable, Equatable, Sendable {
                 updatedAtMs: usage.updatedAtMs
             ),
             truncatedAgentCount: sortedAgents.count,
-            truncatedWorktreeCount: sortedWorktrees.count
+            truncatedWorktreeCount: sortedWorktrees.count,
+            transportKind: transportKind
         )
     }
 

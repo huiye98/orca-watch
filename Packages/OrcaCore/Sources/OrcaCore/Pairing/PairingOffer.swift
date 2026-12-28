@@ -10,6 +10,7 @@ public enum PairingOfferError: Error, LocalizedError, Equatable, Sendable {
     case missingRequiredField(String)
     case invalidEndpoint(String)
     case invalidPublicKey
+    case invalidRelayOffer(String)
 
     public var errorDescription: String? {
         switch self {
@@ -31,6 +32,71 @@ public enum PairingOfferError: Error, LocalizedError, Equatable, Sendable {
             return "无效的 Orca 连接地址：\(ep)"
         case .invalidPublicKey:
             return "无效的 32 字节主机公钥"
+        case .invalidRelayOffer(let reason):
+            return "配对码中的 Orca Relay 配置无效：\(reason)"
+        }
+    }
+}
+
+/// Optional Orca Cloud Relay invite block embedded inside a v2 `orca://pair` QR offer.
+public struct PairingRelayOffer: Codable, Equatable, Sendable {
+    public let v: Int
+    public let directorUrl: String
+    public let cellUrl: String
+    public let assignmentEpoch: Int
+    public let relayHostId: String
+    public let inviteToken: String
+    public let e2eeFraming: Int
+    public let inviteExpiresAt: Int64
+
+    public init(
+        v: Int = 1,
+        directorUrl: String,
+        cellUrl: String,
+        assignmentEpoch: Int,
+        relayHostId: String,
+        inviteToken: String,
+        e2eeFraming: Int = 2,
+        inviteExpiresAt: Int64
+    ) {
+        self.v = v
+        self.directorUrl = directorUrl
+        self.cellUrl = cellUrl
+        self.assignmentEpoch = assignmentEpoch
+        self.relayHostId = relayHostId
+        self.inviteToken = inviteToken
+        self.e2eeFraming = e2eeFraming
+        self.inviteExpiresAt = inviteExpiresAt
+    }
+
+    public func isExpired(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
+        inviteExpiresAt <= nowMs
+    }
+
+    public func validate() throws {
+        guard v == 1 else {
+            throw PairingOfferError.invalidRelayOffer("unsupported relay version v\(v)")
+        }
+        guard RelayCredential.canonicalHTTPSOrigin(directorUrl) != nil else {
+            throw PairingOfferError.invalidRelayOffer("directorUrl must be a canonical https:// origin")
+        }
+        guard RelayCredential.canonicalHTTPSOrigin(cellUrl) != nil else {
+            throw PairingOfferError.invalidRelayOffer("cellUrl must be a canonical https:// origin")
+        }
+        guard assignmentEpoch >= 0 else {
+            throw PairingOfferError.invalidRelayOffer("assignmentEpoch must be non-negative")
+        }
+        guard RelayCredential.isValidBase64URL(relayHostId, expectedLength: RelayCredential.relayHostIdLength) else {
+            throw PairingOfferError.invalidRelayOffer("relayHostId must be 16-char base64url")
+        }
+        guard RelayCredential.isValidBase64URL(inviteToken, expectedLength: RelayCredential.relayTokenLength) else {
+            throw PairingOfferError.invalidRelayOffer("inviteToken must be 43-char base64url")
+        }
+        guard e2eeFraming == 2 else {
+            throw PairingOfferError.invalidRelayOffer("e2eeFraming must be 2")
+        }
+        guard inviteExpiresAt > 0 else {
+            throw PairingOfferError.invalidRelayOffer("inviteExpiresAt must be positive")
         }
     }
 }
@@ -43,6 +109,7 @@ public struct PairingOffer: Codable, Equatable, Sendable {
     public let publicKeyB64: String
     public let pairedDeviceId: String?
     public let scope: String?
+    public let relay: PairingRelayOffer?
 
     public init(
         v: Int = 2,
@@ -50,7 +117,8 @@ public struct PairingOffer: Codable, Equatable, Sendable {
         deviceToken: String,
         publicKeyB64: String,
         pairedDeviceId: String? = nil,
-        scope: String? = "mobile"
+        scope: String? = "mobile",
+        relay: PairingRelayOffer? = nil
     ) {
         self.v = v
         self.endpoint = endpoint
@@ -58,6 +126,7 @@ public struct PairingOffer: Codable, Equatable, Sendable {
         self.publicKeyB64 = publicKeyB64
         self.pairedDeviceId = pairedDeviceId
         self.scope = scope
+        self.relay = relay
     }
 
     public static let maxInputCharacters = 16_384
@@ -111,6 +180,9 @@ public struct PairingOffer: Codable, Equatable, Sendable {
         }
         guard OrcaE2EEv2Session.decodeCanonicalBase64(offer.publicKeyB64, expectedLength: 32) != nil else {
             throw PairingOfferError.invalidPublicKey
+        }
+        if let relay = offer.relay {
+            try relay.validate()
         }
         return offer
     }
