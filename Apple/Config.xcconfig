@@ -4,3 +4,6 @@ ORCA_BUNDLE_PREFIX = com.personal.orcawatch
 
 // 可选：在 Xcode 登录个人 Apple ID 后，可在此填写 Team ID 以便命令行一键无线续签
 // DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// 本机私有覆盖配置（已加入 .gitignore，不会提交到 Git 仓库）
+#include? "Local.xcconfig"

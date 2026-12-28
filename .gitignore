@@ -1,4 +1,5 @@
 .DS_Store
+Apple/Local.xcconfig
 Packages/OrcaCore/.build/
 Packages/OrcaCore/.swiftpm/
 Apple/build/
