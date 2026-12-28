@@ -151,67 +151,127 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     var onCameraUnavailable: ((String) -> Void)?
 
     private let captureSession = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.orcawatch.qrscanner.session")
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var isConfigured = false
     private var hasEmitted = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        configureCamera()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        previewLayer?.frame = view.bounds
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        hasEmitted = false
-        startRunningIfNeeded()
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if captureSession.isRunning {
-            let box = CaptureSessionBox(captureSession)
-            DispatchQueue.global(qos: .userInitiated).async {
-                box.session.stopRunning()
-            }
-        }
-    }
-
-    private func configureCamera() {
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              captureSession.canAddInput(input) else {
-            onCameraUnavailable?("当前设备无可用相机（如模拟器），请切换上方「粘贴链接」配对。")
-            return
-        }
-        captureSession.addInput(input)
-
-        let output = AVCaptureMetadataOutput()
-        guard captureSession.canAddOutput(output) else {
-            onCameraUnavailable?("无法初始化二维码扫描器。")
-            return
-        }
-        captureSession.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
 
         let preview = AVCaptureVideoPreviewLayer(session: captureSession)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
         previewLayer = preview
-        startRunningIfNeeded()
+
+        checkPermissionAndConfigure()
     }
 
-    private func startRunningIfNeeded() {
-        guard previewLayer != nil, !captureSession.isRunning else { return }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer?.frame = view.bounds
+        CATransaction.commit()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        hasEmitted = false
+        startRunningIfConfigured()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
         let box = CaptureSessionBox(captureSession)
-        DispatchQueue.global(qos: .userInitiated).async {
-            box.session.startRunning()
+        sessionQueue.async {
+            if box.session.isRunning {
+                box.session.stopRunning()
+            }
+        }
+    }
+
+    private func checkPermissionAndConfigure() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configureSessionOnQueue()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if granted {
+                        self.configureSessionOnQueue()
+                    } else {
+                        self.onCameraUnavailable?("未获得相机权限，请在 iPhone「设置 → Orca Watch」开启相机，或切换「粘贴链接」。")
+                    }
+                }
+            }
+        case .denied, .restricted:
+            onCameraUnavailable?("相机权限被关闭，请在 iPhone「设置 → Orca Watch」开启相机，或切换「粘贴链接」。")
+        @unknown default:
+            onCameraUnavailable?("当前无法访问相机，请切换上方「粘贴链接」配对。")
+        }
+    }
+
+    private func configureSessionOnQueue() {
+        guard !isConfigured else {
+            startRunningIfConfigured()
+            return
+        }
+        isConfigured = true
+        let box = CaptureSessionBox(captureSession)
+        let delegateBox = MetadataDelegateBox(self)
+
+        sessionQueue.async {
+            box.session.beginConfiguration()
+            if box.session.canSetSessionPreset(.high) {
+                box.session.sessionPreset = .high
+            }
+
+            guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                    ?? AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device),
+                  box.session.canAddInput(input) else {
+                box.session.commitConfiguration()
+                Task { @MainActor in
+                    delegateBox.controller?.isConfigured = false
+                    delegateBox.controller?.onCameraUnavailable?("当前设备无可用后置相机，请切换上方「粘贴链接」配对。")
+                }
+                return
+            }
+            box.session.addInput(input)
+
+            let output = AVCaptureMetadataOutput()
+            guard box.session.canAddOutput(output) else {
+                box.session.commitConfiguration()
+                Task { @MainActor in
+                    delegateBox.controller?.isConfigured = false
+                    delegateBox.controller?.onCameraUnavailable?("无法初始化二维码扫描器。")
+                }
+                return
+            }
+            box.session.addOutput(output)
+            output.setMetadataObjectsDelegate(delegateBox.controller, queue: .main)
+            if output.availableMetadataObjectTypes.contains(.qr) {
+                output.metadataObjectTypes = [.qr]
+            }
+            box.session.commitConfiguration()
+
+            if !box.session.isRunning {
+                box.session.startRunning()
+            }
+        }
+    }
+
+    private func startRunningIfConfigured() {
+        guard isConfigured else { return }
+        let box = CaptureSessionBox(captureSession)
+        sessionQueue.async {
+            if !box.session.isRunning {
+                box.session.startRunning()
+            }
         }
     }
 
@@ -237,4 +297,9 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 private final class CaptureSessionBox: @unchecked Sendable {
     let session: AVCaptureSession
     init(_ session: AVCaptureSession) { self.session = session }
+}
+
+private final class MetadataDelegateBox: @unchecked Sendable {
+    weak var controller: QRScannerViewController?
+    init(_ controller: QRScannerViewController) { self.controller = controller }
 }
