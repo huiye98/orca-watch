@@ -174,8 +174,9 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         if captureSession.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async { [captureSession] in
-                captureSession.stopRunning()
+            let box = CaptureSessionBox(captureSession)
+            DispatchQueue.global(qos: .userInitiated).async {
+                box.session.stopRunning()
             }
         }
     }
@@ -208,8 +209,9 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
     private func startRunningIfNeeded() {
         guard previewLayer != nil, !captureSession.isRunning else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [captureSession] in
-            captureSession.startRunning()
+        let box = CaptureSessionBox(captureSession)
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.session.startRunning()
         }
     }
 
@@ -230,4 +232,9 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
             self.onCodeScanned?(value)
         }
     }
+}
+
+private final class CaptureSessionBox: @unchecked Sendable {
+    let session: AVCaptureSession
+    init(_ session: AVCaptureSession) { self.session = session }
 }

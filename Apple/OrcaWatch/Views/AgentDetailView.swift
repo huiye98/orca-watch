@@ -5,6 +5,7 @@ struct AgentDetailView: View {
     let store: WatchSessionStore
     let agent: AgentSummary
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var detail: AgentDetailPayload?
     @State private var isLoading = false
     @State private var isSubmitting = false
@@ -29,6 +30,18 @@ struct AgentDetailView: View {
 
     private var hasPendingPrompts: Bool {
         !(detail?.pendingPrompts.isEmpty ?? true)
+    }
+
+    private var isStaticPreviewMode: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["ORCA_WATCH_SHOW_DETAIL"] == "1"
+        #else
+        return false
+        #endif
+    }
+
+    private var shouldAutoRefresh: Bool {
+        isWorking && scenePhase == .active && !isSubmitting && !isStaticPreviewMode
     }
 
     var body: some View {
@@ -89,6 +102,14 @@ struct AgentDetailView: View {
         .task {
             if detail == nil {
                 await loadDetail()
+            }
+        }
+        .task(id: shouldAutoRefresh) {
+            guard shouldAutoRefresh else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled, shouldAutoRefresh else { break }
+                await loadDetail(silent: true)
             }
         }
         .sheet(isPresented: $showReplySheet) {
@@ -215,14 +236,23 @@ struct AgentDetailView: View {
         }
     }
 
-    private func loadDetail() async {
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
+    private func loadDetail(silent: Bool = false) async {
+        if !silent {
+            isLoading = true
+            errorMessage = nil
+        }
+        defer {
+            if !silent {
+                isLoading = false
+            }
+        }
         do {
             detail = try await store.fetchAgentDetail(hostId: agent.hostId, sessionId: agent.id)
+            errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            if !silent {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -250,7 +280,8 @@ struct AgentDetailView: View {
                 hostId: agent.hostId,
                 sessionId: agent.id,
                 text: text,
-                steerNow: steerNow
+                steerNow: steerNow,
+                runtimeFence: detail?.runtimeFence
             )
             await loadDetail()
             await store.refresh(forceUsage: false)

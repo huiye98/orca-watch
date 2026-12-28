@@ -68,8 +68,13 @@ struct CompanionRootView: View {
                         .fill(statusColor(coordinator.snapshot.connectionStatus))
                         .frame(width: 10, height: 10)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(host.name)
-                            .font(.headline)
+                        HStack(spacing: 6) {
+                            Text(host.name)
+                                .font(.headline)
+                            if let transport = coordinator.activeTransportKind ?? coordinator.snapshot.transportKind {
+                                transportBadge(transport)
+                            }
+                        }
                         Text("\(host.watchDescriptor.endpointLabel) · \(coordinator.snapshot.connectionStatus.displayLabel)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -82,7 +87,47 @@ struct CompanionRootView: View {
                     }
                 }
 
-                if let err = coordinator.lastErrorMessage {
+                HStack {
+                    Label("5G Cloud Relay", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.subheadline)
+                    Spacer()
+                    Text(relayReadinessText(for: host))
+                        .font(.caption)
+                        .foregroundStyle(isRelayReady(for: host) ? .green : .secondary)
+                }
+
+                Button {
+                    Task { await coordinator.testConnection() }
+                } label: {
+                    HStack {
+                        Label("测试连接", systemImage: "bolt.horizontal.circle")
+                        Spacer()
+                        if coordinator.isTestingConnection {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(coordinator.isTestingConnection || coordinator.isRefreshing)
+
+                if let diag = coordinator.lastDiagnosticSummary {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("最近诊断")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let at = coordinator.lastDiagnosticAt {
+                                Text(at, style: .relative)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(diag)
+                            .font(.caption)
+                            .foregroundStyle(coordinator.lastErrorMessage != nil ? .red : .secondary)
+                    }
+                    .padding(.vertical, 2)
+                } else if let err = coordinator.lastErrorMessage {
                     Text(err)
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -105,6 +150,40 @@ struct CompanionRootView: View {
                 .padding(.vertical, 6)
             }
         }
+    }
+
+    @ViewBuilder
+    private func transportBadge(_ transport: ActiveTransportKind) -> some View {
+        let color: Color = transport == .relay ? .indigo : .blue
+        let icon = transport == .relay ? "antenna.radiowaves.left.and.right" : "wifi"
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(transport.displayLabel)
+                .font(.caption2.weight(.semibold))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.14))
+        .foregroundStyle(color)
+        .clipShape(Capsule())
+    }
+
+    private func isRelayReady(for host: PairedHostProfile) -> Bool {
+        guard let relay = host.relay else { return false }
+        return !relay.isExpired()
+    }
+
+    private func relayReadinessText(for host: PairedHostProfile) -> String {
+        guard let relay = host.relay else {
+            return "未开通（Mac 开启 Relay 后自动同步）"
+        }
+        if relay.isExpired() {
+            return "凭据已过期，请重扫二维码"
+        }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let remainingDays = max(0, Int((relay.resumeExpiresAtMs - nowMs) / 86_400_000))
+        return remainingDays > 0 ? "已就绪（余 \(remainingDays) 天）" : "已就绪"
     }
 
     private var watchSyncSection: some View {

@@ -105,12 +105,19 @@ final class WatchSessionStore: NSObject {
         }
     }
 
-    func sendMessage(hostId: String, sessionId: String, text: String, steerNow: Bool) async throws -> String {
+    func sendMessage(
+        hostId: String,
+        sessionId: String,
+        text: String,
+        steerNow: Bool,
+        runtimeFence: Int? = nil
+    ) async throws -> String {
         let reply = try await send(.sendMessage(
             hostId: hostId,
             sessionId: sessionId,
             text: text,
             steerNow: steerNow,
+            runtimeFence: runtimeFence,
             idempotencyKey: UUID().uuidString
         ))
         switch reply {
@@ -173,27 +180,54 @@ final class WatchSessionStore: NSObject {
 
     // MARK: - WCSession Plumbing
 
-    private func send(_ command: WatchCommand) async throws -> WatchCommandReply {
-        guard let session = wcSession, session.activationState == .activated else {
+    private func send(_ command: WatchCommand, timeoutSeconds: TimeInterval = 15.0) async throws -> WatchCommandReply {
+        guard let session = wcSession else {
+            throw WatchSyncError.sessionNotActivated
+        }
+
+        // Wait up to 2.0s during cold launch for WCSession activation to finish
+        if session.activationState != .activated {
+            let deadline = Date().addingTimeInterval(2.0)
+            while session.activationState != .activated && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+            }
+        }
+
+        guard session.activationState == .activated else {
             throw WatchSyncError.sessionNotActivated
         }
         guard session.isReachable else {
             throw WatchSyncError.phoneUnreachable
         }
+
         let payload = try WatchWireCodec.encodeCommand(command)
         return try await withCheckedThrowingContinuation { continuation in
+            let gate = OnceContinuationGate(continuation)
+
+            let timeoutTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                if !Task.isCancelled {
+                    gate.resume(throwing: WatchSyncError.timeout)
+                }
+            }
+
             session.sendMessage(
                 payload,
                 replyHandler: { replyDict in
+                    timeoutTask.cancel()
                     do {
                         let decoded = try WatchWireCodec.decodeReply(from: replyDict)
-                        continuation.resume(returning: decoded)
+                        gate.resume(returning: decoded)
                     } catch {
-                        continuation.resume(throwing: WatchSyncError.unexpectedReply)
+                        gate.resume(throwing: WatchSyncError.unexpectedReply)
                     }
                 },
                 errorHandler: { error in
-                    continuation.resume(throwing: WatchSyncError.transport(error.localizedDescription))
+                    timeoutTask.cancel()
+                    gate.resume(throwing: WatchSyncError.transport(error.localizedDescription))
                 }
             )
         }
@@ -233,9 +267,35 @@ final class WatchSessionStore: NSObject {
     }
 }
 
+private final class OnceContinuationGate<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+
+    init(_ continuation: CheckedContinuation<T, Error>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning value: T) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
+    }
+
+    func resume(throwing error: Error) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(throwing: error)
+    }
+}
+
 enum WatchSyncError: Error, LocalizedError {
     case sessionNotActivated
     case phoneUnreachable
+    case timeout
     case unexpectedReply
     case transport(String)
     case companionError(String)
@@ -246,6 +306,8 @@ enum WatchSyncError: Error, LocalizedError {
             return "正在初始化 iPhone 连接…"
         case .phoneUnreachable:
             return "未连接到 iPhone，请确保手机在附近"
+        case .timeout:
+            return "等待 iPhone 响应超时，请稍后重试"
         case .unexpectedReply:
             return "iPhone 返回了无效响应"
         case .transport(let msg):

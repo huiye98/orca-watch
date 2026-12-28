@@ -1,17 +1,25 @@
 import Foundation
 import Observation
 import OrcaCore
+import UIKit
 import WatchConnectivity
 
 @MainActor
 @Observable
 final class CompanionCoordinator: NSObject {
+    static let shared = CompanionCoordinator()
+
     private(set) var hosts: [PairedHostProfile] = []
     private(set) var activeHostId: String?
     private(set) var snapshot: WatchSnapshot = .empty
     private(set) var isRefreshing = false
     private(set) var isPairing = false
+    private(set) var isTestingConnection = false
     private(set) var lastErrorMessage: String?
+
+    private(set) var activeTransportKind: ActiveTransportKind?
+    private(set) var lastDiagnosticSummary: String?
+    private(set) var lastDiagnosticAt: Date?
 
     private(set) var watchPaired = false
     private(set) var watchAppInstalled = false
@@ -25,6 +33,7 @@ final class CompanionCoordinator: NSObject {
     override init() {
         super.init()
         loadSavedHosts()
+        bindServiceUpdates()
         activateWatchConnectivity()
     }
 
@@ -41,7 +50,9 @@ final class CompanionCoordinator: NSObject {
 
         do {
             let offer = try PairingOffer.parse(rawCode)
-            let status = try await service.verifyPairingOffer(offer)
+            let outcome = try await service.verifyAndPairOffer(offer)
+            let status = outcome.status
+            let preferRelay = outcome.transportKind == .relay
 
             // Replace existing entry with same pinned host public key, or append new
             var updated = hosts
@@ -55,6 +66,13 @@ final class CompanionCoordinator: NSObject {
                 existing.machineModel = status.machineModel
                 existing.appVersion = status.appVersion
                 existing.lastConnectedAt = Date()
+                if !outcome.directEndpoints.isEmpty {
+                    existing.directEndpoints = outcome.directEndpoints
+                }
+                if let relay = outcome.relay {
+                    existing.relay = relay
+                }
+                existing.preferRelay = preferRelay
                 updated[existingIdx] = existing
                 profile = existing
             } else {
@@ -66,7 +84,10 @@ final class CompanionCoordinator: NSObject {
                     pairedDeviceId: offer.pairedDeviceId,
                     machineModel: status.machineModel,
                     appVersion: status.appVersion,
-                    lastConnectedAt: Date()
+                    lastConnectedAt: Date(),
+                    directEndpoints: outcome.directEndpoints,
+                    relay: outcome.relay,
+                    preferRelay: preferRelay
                 )
                 updated.append(profile)
             }
@@ -75,11 +96,16 @@ final class CompanionCoordinator: NSObject {
             store.saveActiveHostId(profile.id)
             self.hosts = updated
             self.activeHostId = profile.id
+            self.activeTransportKind = outcome.transportKind
+
+            let relayNote = outcome.relay != nil ? "5G Relay 已就绪" : "仅局域网（Mac 未开启 Relay）"
+            recordDiagnostic("配对成功 · \(outcome.transportKind.displayLabel) · \(relayNote)")
 
             await refreshSnapshot(forceUsageRefresh: true)
             return true
         } catch {
             lastErrorMessage = error.localizedDescription
+            recordDiagnostic("配对失败 · \(error.localizedDescription)")
             return false
         }
     }
@@ -88,6 +114,7 @@ final class CompanionCoordinator: NSObject {
         guard hosts.contains(where: { $0.id == hostId }) else { return }
         activeHostId = hostId
         store.saveActiveHostId(hostId)
+        activeTransportKind = nil
         await service.disconnect()
         await refreshSnapshot(forceUsageRefresh: false)
     }
@@ -100,10 +127,13 @@ final class CompanionCoordinator: NSObject {
             if activeHostId == hostId {
                 activeHostId = updated.first?.id
                 store.saveActiveHostId(activeHostId)
+                activeTransportKind = nil
                 await service.disconnect()
             }
             if updated.isEmpty {
                 snapshot = .empty
+                lastDiagnosticSummary = nil
+                lastDiagnosticAt = nil
                 pushSnapshotToWatch(snapshot)
             } else {
                 await refreshSnapshot(forceUsageRefresh: false)
@@ -113,7 +143,25 @@ final class CompanionCoordinator: NSObject {
         }
     }
 
-    // MARK: - Live Snapshot & Actions
+    // MARK: - Live Snapshot, Diagnostics & Actions
+
+    func testConnection() async {
+        guard let host = activeHost, !isTestingConnection else { return }
+        isTestingConnection = true
+        lastErrorMessage = nil
+        defer { isTestingConnection = false }
+
+        do {
+            let result = try await service.testConnection(for: host)
+            activeTransportKind = result.transportKind
+            markHostConnected(host.id, status: result.status)
+            recordDiagnostic("连接正常 · \(result.transportKind.displayLabel) · \(result.latencyMs)ms")
+            await refreshSnapshot(forceUsageRefresh: false)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            recordDiagnostic("连接失败 · \(error.localizedDescription)")
+        }
+    }
 
     @discardableResult
     func refreshSnapshot(forceUsageRefresh: Bool = false) async -> WatchSnapshot {
@@ -135,11 +183,17 @@ final class CompanionCoordinator: NSObject {
                 forceUsageRefresh: forceUsageRefresh
             )
             snapshot = fresh
-            markHostConnected(host.id)
+            if let transport = fresh.transportKind {
+                activeTransportKind = transport
+            }
+            markHostConnected(host.id, status: nil)
+            let channelLabel = (fresh.transportKind ?? activeTransportKind)?.displayLabel ?? "直连"
+            recordDiagnostic("同步成功 · \(channelLabel) · \(fresh.agents.count) 会话 / \(fresh.bots.count) Bots")
             pushSnapshotToWatch(fresh)
             return fresh
         } catch let rpcErr as OrcaRPCError {
             lastErrorMessage = rpcErr.localizedDescription
+            recordDiagnostic("同步失败 · \(rpcErr.localizedDescription)")
             let connState: HostConnectionStatus
             if case .authenticationRejected = rpcErr {
                 connState = .authError
@@ -154,13 +208,15 @@ final class CompanionCoordinator: NSObject {
                 agents: snapshot.agents,
                 worktrees: snapshot.worktrees,
                 bots: snapshot.bots,
-                usage: snapshot.usage
+                usage: snapshot.usage,
+                transportKind: activeTransportKind
             )
             snapshot = degraded
             pushSnapshotToWatch(degraded)
             return degraded
         } catch {
             lastErrorMessage = error.localizedDescription
+            recordDiagnostic("同步失败 · \(error.localizedDescription)")
             let degraded = WatchSnapshot.bounded(
                 connectionStatus: .disconnected,
                 statusMessage: error.localizedDescription,
@@ -169,7 +225,8 @@ final class CompanionCoordinator: NSObject {
                 agents: snapshot.agents,
                 worktrees: snapshot.worktrees,
                 bots: snapshot.bots,
-                usage: snapshot.usage
+                usage: snapshot.usage,
+                transportKind: activeTransportKind
             )
             snapshot = degraded
             pushSnapshotToWatch(degraded)
@@ -216,7 +273,7 @@ final class CompanionCoordinator: NSObject {
                 return .failure(message: error.localizedDescription)
             }
 
-        case .sendMessage(let hostId, let sessionId, let text, let steerNow, let key):
+        case .sendMessage(let hostId, let sessionId, let text, let steerNow, let runtimeFence, let key):
             guard let host = resolveHost(hostId) else {
                 return .failure(message: "未找到已配对的 Mac 主机")
             }
@@ -226,6 +283,7 @@ final class CompanionCoordinator: NSObject {
                     sessionId: sessionId,
                     text: text,
                     steerNow: steerNow,
+                    runtimeFence: runtimeFence,
                     idempotencyKey: key
                 )
                 return .actionAck(ok: true, message: steerNow ? "已插话发送" : "已发送")
@@ -277,6 +335,45 @@ final class CompanionCoordinator: NSObject {
 
     // MARK: - Private Helpers
 
+    private func bindServiceUpdates() {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.service.setConnectionUpdateHandler { [weak self] update in
+                Task { @MainActor [weak self] in
+                    self?.applyConnectionUpdate(update)
+                }
+            }
+        }
+    }
+
+    private func applyConnectionUpdate(_ update: HostConnectionUpdate) {
+        if update.hostId == activeHost?.id {
+            activeTransportKind = update.transportKind
+        }
+        guard let idx = hosts.firstIndex(where: { $0.id == update.hostId }) else { return }
+        var changed = false
+        if hosts[idx].preferRelay != update.preferRelay {
+            hosts[idx].preferRelay = update.preferRelay
+            changed = true
+        }
+        if let endpoints = update.directEndpoints, !endpoints.isEmpty, hosts[idx].directEndpoints != endpoints {
+            hosts[idx].directEndpoints = endpoints
+            changed = true
+        }
+        if let relay = update.relay, hosts[idx].relay != relay {
+            hosts[idx].relay = relay
+            changed = true
+        }
+        if changed {
+            try? store.saveHosts(hosts)
+        }
+    }
+
+    private func recordDiagnostic(_ summary: String) {
+        lastDiagnosticSummary = summary
+        lastDiagnosticAt = Date()
+    }
+
     private func loadSavedHosts() {
         hosts = store.loadHosts()
         let savedActive = store.loadActiveHostId()
@@ -301,9 +398,14 @@ final class CompanionCoordinator: NSObject {
         hosts.first(where: { $0.id == hostId }) ?? activeHost
     }
 
-    private func markHostConnected(_ hostId: String) {
+    private func markHostConnected(_ hostId: String, status: HostStatusInfo?) {
         if let idx = hosts.firstIndex(where: { $0.id == hostId }) {
             hosts[idx].lastConnectedAt = Date()
+            if let status {
+                hosts[idx].name = status.machineName
+                hosts[idx].appVersion = status.appVersion ?? hosts[idx].appVersion
+                hosts[idx].machineModel = status.machineModel ?? hosts[idx].machineModel
+            }
             try? store.saveHosts(hosts)
         }
     }
@@ -416,6 +518,23 @@ extension CompanionCoordinator: WCSessionDelegate {
 
         let box = SendableReplyBox(replyHandler)
         Task { @MainActor in
+            var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+            let endBackgroundTask: @MainActor () -> Void = {
+                if bgTaskId != .invalid {
+                    let current = bgTaskId
+                    bgTaskId = .invalid
+                    UIApplication.shared.endBackgroundTask(current)
+                }
+            }
+            bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "OrcaWatchCommand") {
+                Task { @MainActor in
+                    endBackgroundTask()
+                }
+            }
+            defer {
+                endBackgroundTask()
+            }
+
             let reply = await handleWatchCommand(command)
             let encoded = (try? WatchWireCodec.encodeReply(reply)) ?? [:]
             box.reply(encoded)
